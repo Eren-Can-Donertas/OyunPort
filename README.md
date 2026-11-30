@@ -84,6 +84,12 @@ python3 perf/summarize.py           # perf/results/OZET.md
 
 Ham planlar `perf/results/*.txt`; yorum `docs/PERFORMANS.md`.
 
+Demo (indeksli/indekssiz plan karşılaştırması; indeks transaction içinde düşürülüp `ROLLBACK` ile geri gelir):
+
+```bash
+docker compose exec -T -e PGPASSWORD="$DB_ADMIN_PASSWORD" db psql -X -h localhost -U db_admin -d oyunport -f - < perf/demo_index_effect.sql
+```
+
 ## 6. Depo yapısı
 
 | Yol | İçerik |
@@ -100,6 +106,7 @@ Ham planlar `perf/results/*.txt`; yorum `docs/PERFORMANS.md`.
 
 ## 7. Belgeler
 
+- `docs/BIL372_OyunPort_Final_Rapor.pdf` — final rapor
 - `docs/IZLENEBILIRLIK.md` — FR01–FR12 ve BR01–BR09 → veritabanı nesnesi, kod, ekran, otomatik test
 - `docs/TASARIM_NOTLARI.md` — ara rapordaki çelişkiler, kararlar, varsayımlar
 - `docs/SEMA.md` — EER ve ilişkisel şema diyagramları, trigger özeti

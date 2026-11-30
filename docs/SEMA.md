@@ -1,75 +1,43 @@
 # EER ve ilişkisel şema
 
 Ara rapor Şekil 1 ve Ek A (A.1–A.3) EER çizimlerinin finaldeki tam hâli ve uygulanan ilişkisel şema.
-Diyagramlar Mermaid ile yazılmıştır (GitHub / VS Code önizlemesinde çizilir). İlişkisel şema
+Diyagramlar Graphviz ile üretilmiştir (kaynaklar `docs/diagrams/`); ilişkisel şemanın ayrıca Mermaid metin sürümü de verilmiştir. İlişkisel şema
 `backend/src/main/resources/db/migration/V1__core_schema.sql` ile birebir aynıdır.
 
-## 1. EER (Chen gösterimi)
+## 1. EER (Chen / Elmasri gösterimi)
 
-Gösterim: dikdörtgen = entity, çift çerçeve = weak entity, eşkenar dörtgen = ilişki,
-`((d))` = disjoint specialization (PRODUCT'tan çıkan **kalın** çizgi = total participation).
+![OyunPort EER diyagramı](final-evidence/eer.svg)
 
-```mermaid
-flowchart LR
-    APP_USER[APP_USER]
-    APP_ROLE[APP_ROLE]
-    PUBLISHER[PUBLISHER]
-    DEVELOPER[DEVELOPER]
-    GENRE[GENRE]
-    PRODUCT[PRODUCT]
-    D((d))
-    BASE_GAME[BASE_GAME]
-    DLC[DLC]
-    STORE_ORDER[STORE_ORDER]
-    ORDER_ITEM[[ORDER_ITEM]]
-    PAYMENT_ATTEMPT[PAYMENT_ATTEMPT]
-    LIBRARY_ENTRY[LIBRARY_ENTRY]
-    PLAY_SESSION[PLAY_SESSION]
+Kaynak: `docs/diagrams/eer.py` (Graphviz). Yüksek çözünürlüklü PNG: `final-evidence/eer.png`.
 
-    HAS_ROLE{HAS_ROLE}
-    PUBLISHES{PUBLISHES}
-    DEVELOPS{DEVELOPS}
-    CLASSIFIED{CLASSIFIED_AS}
-    REQUIRED_BY{REQUIRED_BY}
-    PLACES{PLACES}
-    CONTAINS{{CONTAINS}}
-    ITEM_OF{ITEM_OF}
-    HAS_PAYMENT{HAS_PAYMENT}
-    SOURCES{SOURCES}
-    OWNS{OWNS}
-    WISHES{WISHES}
-    REVIEWS{REVIEWS}
-    HAS_SESSION{HAS_SESSION}
+**Gösterim:** dikdörtgen = varlık; çift dikdörtgen = zayıf varlık (`ORDER_ITEM`); eşkenar dörtgen = ilişki;
+çift eşkenar dörtgen = tanımlayıcı ilişki (`CONTAINS`); dikdörtgen içinde eşkenar dörtgen = ilişki varlığı
+(`LIBRARY_ENTRY`, M:N `OWNS`); elips = öznitelik; altı çizili = anahtar; kesikli alt çizgi = kısmi anahtar (`line_no`);
+kesikli elips = türetilmiş öznitelik (`order_total`); çift çizgi = total katılım; `d` = ayrık (disjoint) özelleşme.
 
-    APP_USER ---|"0..N"| HAS_ROLE ---|"0..N"| APP_ROLE
-    PUBLISHER ---|"1"| PUBLISHES ===|"N (total)"| PRODUCT
-    DEVELOPER ---|"0..N"| DEVELOPS ===|"1..N (total)"| PRODUCT
-    PRODUCT ===|"1..N (total)"| CLASSIFIED ---|"0..N"| GENRE
-    PRODUCT ==> D
-    D --> BASE_GAME
-    D --> DLC
-    BASE_GAME ---|"1"| REQUIRED_BY ===|"N (her DLC tam 1 ana oyun)"| DLC
-    APP_USER ---|"1"| PLACES ===|"0..N"| STORE_ORDER
-    STORE_ORDER ---|"1"| CONTAINS ===|"1..N (identifying)"| ORDER_ITEM
-    PRODUCT ---|"1"| ITEM_OF ===|"0..N"| ORDER_ITEM
-    STORE_ORDER ---|"1"| HAS_PAYMENT ---|"0..N"| PAYMENT_ATTEMPT
-    ORDER_ITEM ---|"1"| SOURCES ---|"0..1"| LIBRARY_ENTRY
-    APP_USER ---|"M"| OWNS ---|"N"| PRODUCT
-    OWNS -.-|"ilişki entity'si"| LIBRARY_ENTRY
-    APP_USER ---|"M"| WISHES ---|"N (added_at)"| PRODUCT
-    APP_USER ---|"M"| REVIEWS ---|"N (rating, comment)"| BASE_GAME
-    LIBRARY_ENTRY ---|"1"| HAS_SESSION ===|"0..N (yalnızca ana oyun)"| PLAY_SESSION
-```
-
-Önemli öznitelikler ve anahtarlar: PRODUCT(<u>product_id</u>, title, description, list_price, release_date, is_active);
-BASE_GAME(minimum_requirements); DLC(content_summary); ORDER_ITEM(<ins>line_no</ins> partial key, unit_price_paid);
-STORE_ORDER(<u>order_id</u>, status, created_at, completed_at, checkout_key); PAYMENT_ATTEMPT(<u>payment_id</u>, amount, status,
-attempted_at, request_key); LIBRARY_ENTRY(<u>library_id</u>, acquired_at); PLAY_SESSION(<u>session_id</u>, started_at, ended_at);
-REVIEWS ilişki öznitelikleri rating, comment, created_at, updated_at; WISHES ilişki özniteliği added_at.
-
-Participation ve kardinalite matrisi rapor §3 tablosu ile aynıdır.
+| İlişki | Varlıklar | Oran | Katılım | Mantıksal karşılık |
+|---|---|---|---|---|
+| HAS_ROLE | APP_USER – APP_ROLE | M:N | iki taraf kısmi | `USER_ROLE` |
+| PUBLISHES | PUBLISHER – PRODUCT | 1:N | PRODUCT total | `product.publisher_id` |
+| DEVELOPS | DEVELOPER – PRODUCT | M:N | PRODUCT total | `PRODUCT_DEVELOPER` |
+| CLASSIFIED_AS | PRODUCT – GENRE | M:N | PRODUCT total | `PRODUCT_GENRE` |
+| Specialization | PRODUCT ⊃ BASE_GAME, DLC | — | total + disjoint | alt tür tabloları, PK = FK |
+| REQUIRED_BY | BASE_GAME – DLC | 1:N | DLC total | `dlc.base_game_id` |
+| PLACES | APP_USER – STORE_ORDER | 1:N | STORE_ORDER total | `store_order.user_id` |
+| CONTAINS (tanımlayıcı) | STORE_ORDER – ORDER_ITEM | 1:N | iki taraf total | PK (order_id, line_no) |
+| ITEM_OF | PRODUCT – ORDER_ITEM | 1:N | ORDER_ITEM total | `order_item.product_id` |
+| HAS_PAYMENT | STORE_ORDER – PAYMENT_ATTEMPT | 1:N | PAYMENT_ATTEMPT total | `payment_attempt.order_id` |
+| OWNS (ilişki varlığı) | APP_USER – PRODUCT | M:N | iki taraf kısmi | `LIBRARY_ENTRY`, UQ (user_id, product_id) |
+| SOURCES | ORDER_ITEM – LIBRARY_ENTRY | 1:1 | LIBRARY_ENTRY total | FK + UQ (order_id, line_no) |
+| HAS_SESSION | LIBRARY_ENTRY – PLAY_SESSION | 1:N | PLAY_SESSION total | `play_session.library_id` |
+| WISHES | APP_USER – PRODUCT | M:N | iki taraf kısmi | `WISHLIST` (added_at) |
+| REVIEWS | APP_USER – BASE_GAME | M:N | iki taraf kısmi | `REVIEW` (rating, comment, created_at, updated_at) |
 
 ## 2. İlişkisel şema (uygulanan)
+
+![OyunPort ilişkisel şema](final-evidence/schema.svg)
+
+Kaynak: `docs/diagrams/schema.py` (V1'den otomatik üretilir). Aşağıdaki Mermaid hâli aynı şemanın metin sürümüdür.
 
 ```mermaid
 erDiagram
