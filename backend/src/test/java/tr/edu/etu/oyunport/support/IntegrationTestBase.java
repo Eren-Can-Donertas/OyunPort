@@ -37,6 +37,14 @@ public abstract class IntegrationTestBase {
     public static final String ADMIN_PW = "it_admin_pw";
     public static final String REPORTING_PW = "it_reporting_pw";
     public static final String LOADER_PW = "it_loader_pw";
+    /** Her test koşusunda yeni, rastgele JWT anahtarı (depoda sabit bir değer yok). */
+    public static final String JWT_SECRET = randomSecret();
+
+    private static String randomSecret() {
+        byte[] b = new byte[48];
+        new java.security.SecureRandom().nextBytes(b);
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(b);
+    }
 
     /** Seed admin (V6): admin@oyunport.local / Admin123! */
     public static final String SEED_ADMIN_EMAIL = "admin@oyunport.local";
@@ -75,6 +83,7 @@ public abstract class IntegrationTestBase {
         r.add("oyunport.db.url", IntegrationTestBase::jdbcUrl);
         r.add("oyunport.db.customer.password", () -> CUSTOMER_PW);
         r.add("oyunport.db.admin.password", () -> ADMIN_PW);
+        r.add("oyunport.jwt.secret", () -> JWT_SECRET);
     }
 
     @LocalServerPort

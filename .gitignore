@@ -8,3 +8,9 @@ __pycache__/
 *.pyc
 .idea/
 .vscode/
+
+# Teslim paketi ve veritabanı dökümleri (Git'e eklenmez)
+BIL372_final_evidence.zip
+*.dump
+*.backup
+*.sql.gz

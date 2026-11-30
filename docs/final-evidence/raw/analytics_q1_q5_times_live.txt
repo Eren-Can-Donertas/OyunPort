@@ -1,0 +1,5 @@
+q1_monthly_top_publishers: Execution Time: 618.482 ms
+q2_genre_top_sellers: Execution Time: 521.833 ms
+q3_above_average_customers: Execution Time: 722.457 ms
+q4_low_playtime_games: Execution Time: 1283.378 ms
+q5_dlc_conversion: Execution Time: 848.966 ms

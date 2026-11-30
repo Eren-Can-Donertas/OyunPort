@@ -1,0 +1,21 @@
+# Backend başlangıç testi (izole oyunport-audit yığını, 30.11.2026)
+# Komut: docker compose -p oyunport-audit --env-file <varyant.env> up -d --no-deps --force-recreate backend
+# Her varyant için konteyner durumu ve logdaki JWT satırı (log yalnızca bu satıra filtrelenmiştir)
+
+## varyant: missing
+JWT_SECRET geçersiz: tanımlı değil veya boş. Uygulama güvenli bir JWT anahtarı olmadan başlatılmaz. Kurulum: scripts/setup-env.sh
+sonuç: konteyner exited, çıkış kodu 1; /api/health erişilemez
+
+## varyant: default
+JWT_SECRET geçersiz: depoda daha önce yayımlanmış varsayılan değer kullanılamaz. Uygulama güvenli bir JWT anahtarı olmadan başlatılmaz. Kurulum: scripts/setup-env.sh
+sonuç: konteyner exited, çıkış kodu 1; /api/health erişilemez
+
+## varyant: placeholder
+JWT_SECRET geçersiz: yer tutucu (placeholder) değer gibi görünüyor. Uygulama güvenli bir JWT anahtarı olmadan başlatılmaz. Kurulum: scripts/setup-env.sh
+sonuç: konteyner exited, çıkış kodu 1; /api/health erişilemez
+
+## varyant: strong (scripts/setup-env.sh ile üretilen)
+Started OyunPortApplication in 2.155 seconds
+sonuç: running / healthy, /api/health 200
+
+## Logda anahtar değeri geçme sayısı: missing=0, default=0, placeholder=0, strong=0 (grep -F ile kontrol edildi)

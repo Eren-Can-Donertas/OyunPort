@@ -1,0 +1,11 @@
+PASS | Eski varsayılan anahtarla sahte ADMIN token | GET /api/admin/reports/definitions -> 401 (beklenen 401)
+PASS | Sahte ADMIN token ile admin katalog | GET /api/admin/products -> 401 (beklenen 401)
+PASS | Sahte müşteri token'ı (user_id=2) /api/orders | -> 401 (beklenen 401)
+PASS | Sahte müşteri token'ı (user_id=2) /api/library | -> 401 (beklenen 401)
+PASS | Sahte müşteri token'ı (user_id=2) /api/me | -> 401 (beklenen 401)
+PASS | İmzasız (alg=none) token | GET /api/orders -> 401 (beklenen 401)
+PASS | Yeni anahtarla normal giriş | POST /api/auth/login -> 200
+PASS | Yeni token ile yetkili işlem | GET /api/library -> 200, GET /api/me -> 200
+PASS | Yeni token ile admin işlemi | GET /api/admin/reports/definitions -> 200
+
+Toplam 9 kontrol: 9 PASS, 0 FAIL

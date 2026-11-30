@@ -1,0 +1,8 @@
+FAIL | Eski varsayılan anahtarla sahte ADMIN token | GET /api/admin/reports/definitions -> 200 (beklenen 401)
+FAIL | Sahte ADMIN token ile admin katalog | GET /api/admin/products -> 200 (beklenen 401)
+FAIL | Sahte müşteri token'ı (user_id=2) /api/orders | -> 200 (beklenen 401)
+FAIL | Sahte müşteri token'ı (user_id=2) /api/library | -> 200 (beklenen 401)
+FAIL | Sahte müşteri token'ı (user_id=2) /api/me | -> 200 (beklenen 401)
+PASS | İmzasız (alg=none) token | GET /api/orders -> 401 (beklenen 401)
+
+Toplam 6 kontrol: 1 PASS, 5 FAIL

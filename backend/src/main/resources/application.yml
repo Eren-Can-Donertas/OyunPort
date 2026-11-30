@@ -35,7 +35,9 @@ oyunport:
       password: ${APP_ADMIN_DB_PASSWORD:app_admin_dev_pw}
       max-pool-size: 5
   jwt:
-    secret: ${JWT_SECRET:oyunport-dev-jwt-secret-change-me-0123456789}
+    # Varsayılan YOK: JWT_SECRET ortam değişkeni zorunludur (scripts/setup-env.sh üretir).
+    # Tanımsız/zayıf anahtarla uygulama başlamaz (JwtSecretPolicy).
+    secret: ${JWT_SECRET:}
     ttl-minutes: 480
 
 logging:

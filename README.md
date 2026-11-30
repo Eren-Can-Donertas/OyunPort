@@ -28,13 +28,26 @@ Ana makinede Java, Maven veya Node.js **gerekmez**: backend ve frontend Docker i
 ## 2. Kurulum ve çalıştırma (temiz ortam)
 
 ```bash
-cp .env.example .env                 # isteğe bağlı; yoksa varsayılan geliştirme değerleri kullanılır
+scripts/setup-env.sh                 # .env oluşturur; JWT_SECRET'ı güvenli rastgele üretir (değer gösterilmez)
 docker compose up -d --build         # db -> backend (Flyway V1–V6) -> web
 curl http://127.0.0.1:8080/api/health   # {"status":"UP","customerPool":{"dbRole":"app_customer",...},...}
 ```
 
 Uygulama: **http://127.0.0.1:8080** · Backend doğrudan: 127.0.0.1:8081 · PostgreSQL: 127.0.0.1:55433
 (portlar `.env` ile değiştirilebilir).
+
+### JWT anahtarı (JWT_SECRET)
+
+- `JWT_SECRET` **zorunludur** ve varsayılanı yoktur. Tanımsız, boş, 32 bayttan kısa, yer tutucu veya depoda daha önce
+  yayımlanmış eski değerle **backend başlamaz** (`JwtSecretPolicy`; hata mesajı değeri göstermez).
+- Gerçek değer yalnızca `.env` içinde durur (izin 600, `.gitignore` kapsamında). `.env.example` yalnızca yer tutucu içerir;
+  elle kopyalanırsa backend bilinçli olarak başlamaz — `scripts/setup-env.sh` kullanın.
+- Anahtarı yenilemek: `scripts/setup-env.sh --rotate-jwt && docker compose up -d --build`.
+- **Anahtar ilk kez üretildiğinde veya yenilendiğinde önceki tüm oturum token'ları geçersiz olur**; kullanıcılar
+  (tarayıcıda) yeniden giriş yapmalıdır. Kullanıcı parolaları ve veritabanı etkilenmez.
+- DB rol parolaları isteğe bağlıdır; yalnızca boş volume ile yapılan yeni kurulumda `scripts/setup-env.sh --db-passwords`
+  ile üretilebilir (mevcut volume varsa betik bunu reddeder, çünkü roller eski parolalarla oluşturulmuştur).
+- Güvenlik regresyon kontrolü: `python3 scripts/jwt_security_check.py --base http://127.0.0.1:8080`
 
 Seed yönetici hesabı (V6): `admin@oyunport.local` / `Admin123!` (ADMIN + CUSTOMER rolleri). Yalnızca geliştirme/demo içindir.
 
@@ -102,6 +115,7 @@ iade, hediye, abonelik ve çoklu para birimi uygulanmamıştır. Ödeme yerel bi
 
 ## 9. Sorun giderme
 
+- **Backend başlamıyor, logda `JWT_SECRET geçersiz`:** `scripts/setup-env.sh` çalıştırıp `docker compose up -d --build`.
 - **Port çakışması:** `.env` içinde `WEB_HOST_PORT`, `BACKEND_HOST_PORT`, `DB_HOST_PORT` değiştirin.
 - **`could not resize shared memory segment`:** PostgreSQL konteynerinin `/dev/shm` alanı küçük; `docker-compose.yml` içinde `shm_size: 1gb` tanımlıdır.
 - **Yavaş Maven indirmesi:** backend imajı Maven deposunu BuildKit önbelleğinde tutar; ilk derlemeden sonra bağımlılıklar yeniden indirilmez.

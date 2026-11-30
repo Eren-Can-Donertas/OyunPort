@@ -53,7 +53,8 @@ services:
       APP_ADMIN_DB_PASSWORD: ${APP_ADMIN_DB_PASSWORD:-app_admin_dev_pw}
       REPORTING_DB_PASSWORD: ${REPORTING_DB_PASSWORD:-reporting_dev_pw}
       DATA_LOADER_DB_PASSWORD: ${DATA_LOADER_DB_PASSWORD:-data_loader_dev_pw}
-      JWT_SECRET: ${JWT_SECRET:-oyunport-dev-jwt-secret-change-me-0123456789}
+      # Varsayılan yok: .env içinde scripts/setup-env.sh ile üretilmelidir; yoksa backend başlamaz.
+      JWT_SECRET: ${JWT_SECRET:-}
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8081}:8080"
     healthcheck:

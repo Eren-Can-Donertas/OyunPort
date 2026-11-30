@@ -1,0 +1,21 @@
+# Diyagram doğrulaması — 30.11.2026 (canlı veritabanı kataloğu, salt okuma)
+
+Veritabanı: 18 tablo, 22 FK
+
+## schema.png (ilişkisel şema, Mermaid erDiagram)
+- Kaynak: 18 varlık; sütun adları ve sırası veritabanıyla AYNI
+- Kaynak: 22 ilişki; tablo çiftleri FK'lerle AYNI
+- Render edilen SVG: 18 varlık kutusu, 22 ilişki çizgisi
+- PNG: 9216x4266 piksel (ölçek 3x)
+
+## eer.png (kavramsal EER, Chen gösterimi, Mermaid flowchart)
+- Kaynak: 28 düğüm (13 entity + 14 ilişki + specialization 'd'); render edilen SVG: 28 düğüm, 32 kenar
+- 18 tablonun EER karşılığı: 13 entity tipi + 5 M:N ilişki/ilişki entity'si (HAS_ROLE→USER_ROLE, CLASSIFIED_AS→PRODUCT_GENRE, DEVELOPS→PRODUCT_DEVELOPER, WISHES→WISHLIST, REVIEWS→REVIEW). Karşılığı olmayan tablo: yok
+- 22 FK'nin her biri bir EER ilişkisine veya specialization'a eşlendi: eşlenmeyen FK = yok, diyagramda bulunmayan öğe = yok
+- PNG: 8592x4620 piksel (ölçek 3x)
+
+## Render yöntemi
+- mermaid 11.4.1 (npm tarball SHA-512 registry dist.integrity ile doğrulandı; jsdelivr kopyası ile SHA-256 aynı), HTML içine gömülü
+- Google Chrome headless, varsayılan sandbox açık, ek güvenlik bayrağı yok, geçici profil; mermaid securityLevel 'strict'
+
+SONUÇ: PASS

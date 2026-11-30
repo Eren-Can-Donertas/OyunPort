@@ -1,0 +1,64 @@
+### Q1
+ satir | ay 
+-------+----
+   105 | 35
+
+ sales_month | revenue_rank |    publisher_name     | units_sold | revenue | revenue_share_pct 
+-------------+--------------+-----------------------+------------+---------+-------------------
+ 2026-11-01  |            1 | Atlas Yayıncılık 135  |          4 | 2739.96 |              5.11
+ 2026-11-01  |            2 | Pusula Yayıncılık 105 |          4 | 2089.96 |              3.90
+ 2026-11-01  |            3 | Kartal Yayıncılık 7   |          3 | 1862.49 |              3.47
+
+### Q2
+ satir | tur 
+-------+-----
+    90 |  18
+
+ genre_name | genre_rank |             title             | units_sold |  revenue   
+------------+------------+-------------------------------+------------+------------
+ Yarış      |          1 | Kırık Labirent #3841          |       6128 |  834530.05
+ Strateji   |          1 | Kırık Labirent #3841          |       6128 |  834530.05
+ Bulmaca    |          1 | Derin Orman: Uyanan Çöl #2143 |       4327 |  784141.15
+ Roguelike  |          1 | Derin Orman: Uyanan Çöl #2143 |       4327 |  784141.15
+ Ritim      |          1 | Şehir Yolculuğu #3616         |       3538 | 4180508.16
+
+### Q3
+ satir | ortalama_harcama | en_yuksek_oran 
+-------+------------------+----------------
+ 13587 |          5288.35 |          16.31
+
+ user_id | display_name | completed_orders | total_spent | spend_ratio 
+---------+--------------+------------------+-------------+-------------
+   11564 | Buse S.      |              125 |    86278.00 |       16.31
+   10823 | Mert Ö.      |              115 |    86151.41 |       16.29
+   10202 | Pelin V.     |               91 |    77488.67 |       14.65
+    1954 | Merve A.     |              100 |    71228.66 |       13.47
+   21909 | Ozan Y.      |               85 |    64258.37 |       12.15
+
+### Q4
+ satir | ort_dusuk_oyun_yuzdesi 
+-------+------------------------
+  3849 |                  58.34
+
+ product_id |               title               | eligible_owners | low_play_owners | low_play_pct | avg_hours_played 
+------------+-----------------------------------+-----------------+-----------------+--------------+------------------
+        203 | Liman Efsanesi #203               |              33 |              29 |        87.88 |             0.44
+        991 | Kristal Şövalye: Sisli Kâşif #991 |              53 |              44 |        83.02 |             0.81
+       3719 | Buzul Şövalye #3719               |              51 |              42 |        82.35 |             0.83
+       1731 | Altın Lejyon #1731                |              21 |              17 |        80.95 |             0.90
+        962 | Kayıp Çöl: Yitik Muhafız #962     |              21 |              17 |        80.95 |             1.47
+
+### Q5
+ satir | ort_donusum 
+-------+-------------
+   408 |       41.79
+
+ base_game_id |                title                | dlc_count | base_owners | dlc_buyers | conversion_pct 
+--------------+-------------------------------------+-----------+-------------+------------+----------------
+          219 | Derin Gezegen Zero #219             |         1 |         167 |         92 |          55.09
+         3407 | Derin Simyacı: Kadim Labirent #3407 |         1 |         149 |         82 |          55.03
+         1766 | Ada Taktikleri #1766                |         1 |         105 |         57 |          54.29
+          887 | Uyanan Pilot #887                   |         1 |         107 |         56 |          52.34
+         1235 | Yasak Yol #1235                     |         1 |         101 |         52 |          51.49
+
+### Süreler (EXPLAIN ANALYZE, tek koşu, canlı veri)

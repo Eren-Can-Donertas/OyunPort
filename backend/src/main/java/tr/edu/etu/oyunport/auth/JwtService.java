@@ -23,11 +23,10 @@ public class JwtService {
     private final long ttlMinutes;
 
     public JwtService(OyunPortProperties props) {
-        byte[] secret = props.jwt().secret().getBytes(StandardCharsets.UTF_8);
-        if (secret.length < 32) {
-            throw new IllegalStateException("JWT_SECRET en az 32 bayt olmalıdır");
-        }
-        this.key = Keys.hmacShaKeyFor(secret);
+        String configured = props.jwt() == null ? null : props.jwt().secret();
+        // Güvenli olmayan anahtarla başlatmayı reddet (tanımsız, kısa, yer tutucu, yayımlanmış varsayılan...).
+        JwtSecretPolicy.validate(configured);
+        this.key = Keys.hmacShaKeyFor(configured.getBytes(StandardCharsets.UTF_8));
         this.ttlMinutes = props.jwt().ttlMinutes();
     }
 

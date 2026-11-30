@@ -1,0 +1,4 @@
+Diyagramdaki varlık sayısı: 18 | veritabanındaki tablo sayısı: 18
+Sütunlar (ad ve sıra) birebir aynı
+Diyagram ilişki sayısı: 22 | FK sayısı: 22
+İlişkiler (tablo çiftleri, çokluklarıyla) birebir aynı
