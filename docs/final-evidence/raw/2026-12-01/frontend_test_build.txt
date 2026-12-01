@@ -1,0 +1,9 @@
+
+ Test Files  4 passed (4)
+      Tests  33 passed (33)
+   Start at  11:02:50
+   Duration  675ms (transform 284ms, setup 0ms, collect 519ms, tests 46ms, environment 1ms, prepare 410ms)
+
+dist/assets/index-CNJybK7q.css   18.47 kB │ gzip:  4.45 kB
+dist/assets/index-Ulpx63uR.js   257.91 kB │ gzip: 78.08 kB
+✓ built in 1.36s

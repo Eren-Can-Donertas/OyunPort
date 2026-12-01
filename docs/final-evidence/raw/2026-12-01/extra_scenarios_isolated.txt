@@ -1,0 +1,20 @@
+PASS | Kayıt (yeni müşteri) | beklenen: 201, roller [CUSTOMER] | gerçek: 201, ['CUSTOMER']
+PASS | Aynı e-posta ile ikinci kayıt | beklenen: 409 | gerçek: 409 Bu e-posta adresi zaten kayıtlı.
+PASS | Yanlış parola ile giriş | beklenen: 401 | gerçek: 401
+PASS | Müşteri admin katalog uç noktası | beklenen: 403 | gerçek: 403
+PASS | Girişsiz sipariş listesi | beklenen: 401 | gerçek: 401
+PASS | Katalog filtresi: tür=DLC + publisher | beklenen: yalnızca o publisher'ın DLC'leri | gerçek: 5 kayıt
+PASS | Ana oyun olmadan yalnızca DLC siparişi (BR05) | beklenen: 422 DLC_REQUIRES_BASE_GAME | gerçek: 422 DLC_REQUIRES_BASE_GAME
+PASS | Ana oyun + DLC aynı sepette, ödeme | beklenen: COMPLETED, 2 kütüphane kaydı | gerçek: COMPLETED, 2
+PASS | Başka kullanıcının sipariş detayı | beklenen: 404 (RLS görünmez) | gerçek: 404
+PASS | Başka kullanıcının siparişini ödeme | beklenen: 404 | gerçek: 404
+PASS | Başka kullanıcının oyun oturumları | beklenen: 404 | gerçek: 404
+PASS | Başka kullanıcının kaydına oturum açma | beklenen: 404 | gerçek: 404
+PASS | Sahip olunan ana oyun için oturum başlat/bitir | beklenen: 201 + 200, endedAt dolu | gerçek: 201 + 200
+PASS | DLC için oturum | beklenen: 422 SESSION_ONLY_FOR_BASE_GAME | gerçek: 422 SESSION_ONLY_FOR_BASE_GAME
+PASS | Sahip olunan ana oyuna yorum | beklenen: 200, rating 4 | gerçek: 200
+PASS | Sahip olunmayan oyuna yorum | beklenen: 403 | gerçek: 403
+PASS | Paralel iki ödeme, aynı ürün (BR02) | beklenen: biri 200 COMPLETED, diğeri 409; tek sahiplik | gerçek: [200, 409], sahiplik=1
+PASS | Sahip olunan ürünü tekrar satın alma | beklenen: 409 ALREADY_OWNED | gerçek: 409 ALREADY_OWNED
+
+Toplam 18: 18 PASS, 0 FAIL

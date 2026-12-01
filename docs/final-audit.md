@@ -7,6 +7,10 @@ Bu rapordaki her sonuç bu denetimde gerçekten çalıştırılan bir komuta day
 bu denetimde tekrar edilmeyen her şey açıkça **BLOCKED** ya da "denetimde tekrar edilmedi" olarak işaretlenmiştir.
 Rapora parola, token veya gizli anahtar yazılmamıştır.
 
+> **Not (1 Aralık 2026):** Bu belge 30 Kasım 2026 durumunun kaydıdır. Sonrasında diyagramlar Graphviz ile yeniden
+> üretilmiş (`45ea07a`), normalizasyon değerlendirmesi düzeltilmiştir (16 tablo BCNF; 2 tabloda gerekçeli fazlalık).
+> Güncel durum: `docs/final-review/FINAL_REVIEW.md`, `docs/NORMALIZASYON.md`, `docs/final-evidence/evidence-manifest.md`.
+
 ---
 
 ## 1. Yönetici özeti

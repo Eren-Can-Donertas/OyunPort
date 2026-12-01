@@ -17,3 +17,9 @@ python3 schema.py /tmp/schema.dot && dot -Tsvg /tmp/schema.dot -o ../final-evide
 rsvg-convert -z 3 -b white ../final-evidence/eer.svg -o ../final-evidence/eer.png
 rsvg-convert -z 3 -b white ../final-evidence/schema.svg -o ../final-evidence/schema.png
 ```
+
+Doğrulama (canlı veritabanı kataloğuna karşı, salt okunur; tablo/sütun/FK/CASCADE eşleşmesi, EER öğeleri, boyut ve SHA-256):
+
+```bash
+python3 docs/diagrams/verify_against_db.py > docs/final-evidence/raw/diagram_render_verification.txt
+```

@@ -1,0 +1,73 @@
+# Normalizasyon FD kontrolleri — canlı veritabanı, SALT OKUNUR
+# Tarih: 2026-12-01 (Europe/Istanbul; ölçüm zamanı aşağıda). Proje: Docker Compose 'oyunport', veritabanı 'oyunport'.
+# Komut: docker compose -p oyunport exec -T -e PGOPTIONS='-c default_transaction_read_only=on' db psql -X -U db_admin -d oyunport -v ON_ERROR_STOP=1 < fd_checks.sql
+# Amaç: final raporu Bölüm 4.2.1 / Tablo 4.3 ve docs/NORMALIZASYON.md'deki veri özelliği sayıları. Veri değiştirilmedi.
+
+## Sorgular (fd_checks.sql)
+\pset footer off
+\echo '== Oturum: salt okunur mu?'
+SHOW default_transaction_read_only;
+SELECT now() AT TIME ZONE 'Europe/Istanbul' AS olcum_zamani_istanbul;
+\echo '== LIBRARY_ENTRY: order_id -> user_id (ayni sipariste farkli kullanici olan order_id sayisi; beklenen 0)'
+SELECT count(*) AS ihlal_eden_order_id FROM (SELECT order_id FROM library_entry GROUP BY order_id HAVING count(DISTINCT user_id) > 1) x;
+\echo '== LIBRARY_ENTRY: order_id super anahtar degil (ayni order_id paylasan satir sayisi)'
+SELECT count(*) AS order_id_paylasan_satir FROM library_entry le WHERE EXISTS (SELECT 1 FROM library_entry l2 WHERE l2.order_id = le.order_id AND l2.library_id <> le.library_id);
+\echo '== LIBRARY_ENTRY: (order_id, product_id) tekil mi? (tekrar eden cift sayisi; beklenen 0)'
+SELECT count(*) AS tekrar_eden_cift FROM (SELECT order_id, product_id FROM library_entry GROUP BY 1,2 HAVING count(*) > 1) x;
+\echo '== LIBRARY_ENTRY: acquired_at = store_order.completed_at (veri ozelligi)'
+SELECT count(*) FILTER (WHERE le.acquired_at = so.completed_at) AS esit, count(*) AS toplam
+  FROM library_entry le JOIN store_order so ON so.order_id = le.order_id;
+\echo '== LIBRARY_ENTRY: order_id -> acquired_at (ayni sipariste farkli acquired_at olan order_id sayisi)'
+SELECT count(*) AS farkli_acquired_at_order_id FROM (SELECT order_id FROM library_entry GROUP BY order_id HAVING count(DISTINCT acquired_at) > 1) x;
+\echo '== PAYMENT_ATTEMPT: birden fazla denemesi olan siparis ve tutari farkli olanlar'
+SELECT count(*) AS cok_denemeli_siparis, count(*) FILTER (WHERE n_amount > 1) AS farkli_tutarli_siparis
+  FROM (SELECT order_id, count(DISTINCT amount) AS n_amount FROM payment_attempt GROUP BY order_id HAVING count(*) > 1) x;
+\echo '== PAYMENT_ATTEMPT: amount <> kalem toplami olan deneme sayisi (beklenen 0)'
+SELECT count(*) AS tutar_kalem_toplamindan_farkli FROM payment_attempt pa
+  WHERE pa.amount <> (SELECT coalesce(sum(oi.unit_price_paid),0) FROM order_item oi WHERE oi.order_id = pa.order_id);
+
+## Çıktı
+== Oturum: salt okunur mu?
+ default_transaction_read_only 
+-------------------------------
+ on
+
+   olcum_zamani_istanbul    
+----------------------------
+ 2026-12-01 14:59:11.770037
+
+== LIBRARY_ENTRY: order_id -> user_id (ayni sipariste farkli kullanici olan order_id sayisi; beklenen 0)
+ ihlal_eden_order_id 
+---------------------
+                   0
+
+== LIBRARY_ENTRY: order_id super anahtar degil (ayni order_id paylasan satir sayisi)
+ order_id_paylasan_satir 
+-------------------------
+                  431408
+
+== LIBRARY_ENTRY: (order_id, product_id) tekil mi? (tekrar eden cift sayisi; beklenen 0)
+ tekrar_eden_cift 
+------------------
+                0
+
+== LIBRARY_ENTRY: acquired_at = store_order.completed_at (veri ozelligi)
+  esit  | toplam 
+--------+--------
+ 539420 | 539420
+
+== LIBRARY_ENTRY: order_id -> acquired_at (ayni sipariste farkli acquired_at olan order_id sayisi)
+ farkli_acquired_at_order_id 
+-----------------------------
+                           0
+
+== PAYMENT_ATTEMPT: birden fazla denemesi olan siparis ve tutari farkli olanlar
+ cok_denemeli_siparis | farkli_tutarli_siparis 
+----------------------+------------------------
+                53943 |                      0
+
+== PAYMENT_ATTEMPT: amount <> kalem toplami olan deneme sayisi (beklenen 0)
+ tutar_kalem_toplamindan_farkli 
+--------------------------------
+                              0
+

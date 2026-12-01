@@ -77,6 +77,15 @@ Sonuçlar ve sayılar: `docs/TEST_SONUCLARI.md`.
 
 ## 5. Performans deneyleri (rapor §8.2)
 
+> **Uyarı — yalnızca izole/test veritabanında çalıştırın.** `perf/run_index_experiments.sh` V4 indekslerini geçici olarak
+> `DROP INDEX` ile kaldırıp yeniden oluşturur ve `perf/results/` üzerine yazar; `perf/demo_index_effect.sql` indeksleri bir
+> transaction içinde düşürüp `ROLLBACK` ile geri getirse de işlem süresince tabloda `ACCESS EXCLUSIVE` kilit tutar.
+> Aşağıdaki komutlar varsayılan Compose projesini hedefler; canlı/paylaşılan bir veritabanında değil, ayrı bir Compose
+> projesinde veya geçici bir kopyada çalıştırın (betikler `docker compose exec` kullandığından hedef proje
+> `COMPOSE_PROJECT_NAME` ortam değişkeniyle seçilebilir; ör. ayrı başlatılmış bir `oyunport-audit` projesi için
+> `COMPOSE_PROJECT_NAME=oyunport-audit perf/run_index_experiments.sh`). Final raporundaki ölçümler canlı yığından ayrı
+> `oyunport-audit` yığınında alınmıştır.
+
 ```bash
 perf/run_index_experiments.sh       # 5 indeks: önce indekssiz, sonra indeksli EXPLAIN (ANALYZE, BUFFERS) × 5
 python3 perf/summarize.py           # perf/results/OZET.md
@@ -106,11 +115,11 @@ docker compose exec -T -e PGPASSWORD="$DB_ADMIN_PASSWORD" db psql -X -h localhos
 
 ## 7. Belgeler
 
-- `docs/BIL372_OyunPort_Final_Rapor.pdf` — final rapor
+- `docs/report/` — final raporun düzenlenebilir kaynağı ve derleme betiği (`node docs/report/tools/build.mjs` → `dist/BIL372_OyunPort_Final_Rapor_TESLIM.pdf`); `docs/BIL372_OyunPort_Final_Rapor.pdf` bu derlemenin depodaki kopyasıdır (teslim PDF'i ile aynı)
 - `docs/IZLENEBILIRLIK.md` — FR01–FR12 ve BR01–BR09 → veritabanı nesnesi, kod, ekran, otomatik test
 - `docs/TASARIM_NOTLARI.md` — ara rapordaki çelişkiler, kararlar, varsayımlar
 - `docs/SEMA.md` — EER ve ilişkisel şema diyagramları, trigger özeti
-- `docs/NORMALIZASYON.md` — tablo bazında aday anahtarlar, FD'ler, BCNF
+- `docs/NORMALIZASYON.md` — tablo bazında aday anahtarlar, FD'ler, normal formlar (16 tablo BCNF; LIBRARY_ENTRY ve PAYMENT_ATTEMPT'te gerekçeli fazlalık)
 - `docs/TEST_SONUCLARI.md` — çalıştırılan testler ve sonuçları
 - `docs/PERFORMANS.md` — indeks deneyleri ve Q1–Q5 planlarının yorumu
 - `docs/ILERLEME.md` — aşama aşama ilerleme kaydı

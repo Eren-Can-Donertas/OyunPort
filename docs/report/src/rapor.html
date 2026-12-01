@@ -1,0 +1,912 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>OyunPort Final Raporu</title>
+<!--
+  OyunPort final raporunun düzenlenebilir kaynağı.
+  Derleme: node docs/report/tools/build.mjs   (çıktı: dist/BIL372_OyunPort_Final_Rapor_TESLIM.pdf)
+  Yollar docs/report/build/ dizinine göredir (build.mjs bu dosyayı oraya işleyerek yazar).
+  <pre data-file=...> blokları derleme sırasında migration/ham çıktı dosyalarından BİREBİR doldurulur;
+  <pre data-verify=...> bloklarındaki SQL satırları dosyada birebir aranır (bulunamazsa derleme durur).
+-->
+<link rel="stylesheet" href="rapor.css">
+</head>
+<body>
+
+<!-- ======================================================================= KAPAK -->
+<section class="cover">
+  <div class="uni">TOBB EKONOMİ VE TEKNOLOJİ ÜNİVERSİTESİ</div>
+  <div class="dept">Bilgisayar Mühendisliği Bölümü • BİL372 Veritabanı Sistemleri</div>
+  <h1 class="title">OyunPort — Dijital Oyun Mağazası</h1>
+  <div class="sub">Proje Final Raporu</div>
+  <p class="lead">Kavramsal EER tasarımından çalışan üç katmanlı web uygulamasına: PostgreSQL 16 ilişkisel veri modeli, JDBC ile
+  doğrudan SQL erişimi, atomik transaction yönetimi, satır düzeyi güvenlik (RLS), ≈ 3,1 milyon satırlık sentetik veri seti,
+  analitik sorgular ve <code>EXPLAIN (ANALYZE, BUFFERS)</code> ile indeks performans analizi.</p>
+
+  <table>
+    <thead><tr><th>Proje Ekibi</th><th>Öğrenci Numarası</th></tr></thead>
+    <tbody>
+      <tr><td><b>Eren Can Dönertaş</b></td><td>241101011</td></tr>
+      <tr><td><b>Yusuf Yankı Ütgün</b></td><td>231101020</td></tr>
+    </tbody>
+  </table>
+
+  <div class="meta">
+    <div><b>Rapor Tarihi:</b> 1 Aralık 2026 &nbsp; <b>Final Teslim:</b> 3 Aralık 2026, 23:59</div>
+    <div><b>Kod sürümü:</b> <code>main @ 3bda16c</code> — backend, frontend, migration ve Docker Compose; 1 Aralık 2026 testleri bu kodla koşulmuştur.</div>
+    <div><b>Belge sürümü:</b> bu rapor ve kaynağı (<code>docs/report/</code>) <code>main</code> dalındaki final belge commit'indedir; <code>3bda16c</code> sonrasındaki commit'ler yalnızca belge, diyagram, kanıt ve teslim betiklerini değiştirir, uygulama kodunu değiştirmez.</div>
+  </div>
+
+  <div class="note">
+    <h4>Özet Bulgular</h4>
+    <p>Altı Flyway migration dosyasıyla (V1–V6) <b>18 tablo, 22 FK, 22 CHECK, 18 trigger, 12 view ve 41 indeks</b> kurulmuştur.
+    30 Kasım 2026 tarihli canlı sayımda <b>300.004 sipariş</b>, 599.882 sipariş kalemi, 539.420 kütüphane kaydı ve 1.000.002 oynama
+    oturumu doğrulanmış; <b>17/17 iş kuralı denetiminde 0 ihlal</b> elde edilmiştir. 1 Aralık 2026 yeniden koşusunda 86/86 backend,
+    33/33 frontend, 22/22 smoke ve 18/18 ek uçtan uca senaryo testi geçmiştir. Normalizasyon denetiminde 16 tablo BCNF'dedir;
+    iki tabloda (LIBRARY_ENTRY, PAYMENT_ATTEMPT) gerekçesi ve tutarlılık mekanizması açıklanan bilinçli fazlalık bulunur (Bölüm 4.2).</p>
+  </div>
+</section>
+
+<!-- ======================================================================= İÇİNDEKİLER -->
+<section class="chapter">
+  <h1>İçindekiler</h1>
+  <div class="toc" data-toc></div>
+</section>
+
+<!-- ======================================================================= 1 -->
+<section class="chapter">
+<h1 id="s1" data-toc="1">1. Gerçek Dünya Probleminin Tanımı</h1>
+<p>Dijital oyun ve ek içerik (DLC) mağazalarında ürün kataloglama, sipariş oluşturma, çoklu ödeme denemelerinin izlenmesi ve satın
+alınan ürünlerin kullanıcı kütüphanesine kalıcı olarak tanımlanması birbirine sıkı sıkıya bağlı süreçlerdir. Bu süreçlerin yalnızca
+uygulama katmanında denetlenmesi; aynı ürünün kullanıcıya ikinci kez satılması, başarısız bir ödeme denemesi sonrasında hatalı
+kütüphane kaydı oluşması, ana oyuna sahip olunmadan DLC edinilmesi veya ürün fiyat güncellemesinin geçmiş sipariş tutarlarını bozması
+gibi ciddi veri bütünlüğü riskleri doğurur.</p>
+<p>OyunPort, bu problemleri ilişkisel veri modeli merkezli bir yaklaşımla çözen dijital oyun mağazası uygulamasıdır. Sistem; ana oyun
+ve DLC ayrımını, tekil sahiplik kuralını, ödeme-edinim atomikliğini, rol bazlı yetkilendirmeyi ve analitik raporlamayı doğrudan
+PostgreSQL kısıtları, trigger'ları, satır düzeyi güvenliği (RLS) ve açık transaction sınırlarıyla güvence altına alır.</p>
+
+<h3>Kapsam ve Kapsam Dışı İşlevler</h3>
+<ul>
+  <li><b>Kapsam içi:</b> Kayıt, giriş, profil ve CUSTOMER / ADMIN rolleri; ana oyun/DLC katalog araması ve filtreleme; sunucu
+  doğrulamalı sepet; PENDING / COMPLETED / CANCELLED sipariş yaşam döngüsü ve SUCCESS / FAILED ödeme simülasyonu; kişisel kütüphane,
+  oynama oturumları, puan/yorum ve istek listesi; yönetici katalog yönetimi, Q1–Q5 analitik raporları ve canlı
+  <code>EXPLAIN ANALYZE</code>.</li>
+  <li><b>Kapsam dışı:</b> Gerçek banka/kart ödeme entegrasyonu, gerçek oyun dosyası dağıtımı, DRM/launcher, iade, hediye, abonelik,
+  çoklu para birimi ve sosyal/çok oyunculu ağ servisleri. Ödemeler yerel simülasyondur; oynama oturumları sentetik veya kullanıcı
+  tetiklemelidir.</li>
+</ul>
+
+<table>
+  <thead><tr><th style="width:18%">Başarı Ölçütü</th><th style="width:34%">Ara Rapor / Ders Hedefi [1]</th><th>Final Uygulama Çıktısı</th></tr></thead>
+  <tbody>
+    <tr><td>İlişkisel model</td><td>PK/FK, EER ve BCNF eşlemesi</td><td>18 tablo, 22 FK, 22 CHECK, 18 trigger; FD tabanlı 1NF→BCNF denetimi (16 tablo BCNF, 2 tabloda gerekçeli fazlalık)</td></tr>
+    <tr><td>Uçtan uca akış</td><td>Satın alma + kütüphane atomikliği</td><td>T1/T2 checkout, ROLLBACK, idempotency ve eşzamanlılık testleri</td></tr>
+    <tr><td>Büyük sentetik veri</td><td>Ana işlem tablosunda ≥ 250.000 satır</td><td><code>STORE_ORDER</code> 300.004 satır; toplam ≈ 3,1 milyon satır (toplu yükleme)</td></tr>
+    <tr><td>Karmaşık analitik</td><td>≥ 5 sorgu, ≥ 3 tablo, alt sorgu, pencere/HAVING</td><td>Q1–Q5 (3–5 tablo), ReportsIT doğrulaması, plan maliyet analizi</td></tr>
+    <tr><td>İndeks performansı</td><td>Execution plan üzerinden karşılaştırma</td><td>8 iş yükü, 5 koşu ortancası, maliyet/buffer ve tarama analizi</td></tr>
+    <tr><td>Erişim güvenliği</td><td>Rol bazlı yetkilendirme (GRANT/REVOKE)</td><td>5 veritabanı rolü (<code>db_admin</code> + 4 uygulama rolü), <code>REVOKE ALL FROM PUBLIC</code>, kolon düzeyinde GRANT, 17 RLS politikası</td></tr>
+  </tbody>
+</table>
+
+<h1 id="s2" data-toc="1">2. Gereksinim Analizi</h1>
+<p>Sistem gereksinimleri 12 işlevsel gereksinim (<code>FR01</code>–<code>FR12</code>) ve veritabanı düzeyinde zorlanan 9 iş kuralı
+(<code>BR01</code>–<code>BR09</code>) olarak tanımlanmış, her biri ilgili SQL nesnesi, backend servisi, arayüz ekranı ve otomatik test
+sınıfıyla izlenebilir biçimde eşleştirilmiştir (<code>docs/IZLENEBILIRLIK.md</code>).</p>
+
+<h2 id="s2-1" data-toc="2">2.1 İşlevsel Gereksinimler (FR01–FR12)</h2>
+<table>
+  <thead><tr><th style="width:7%">Kod</th><th style="width:37%">Gereksinim Tanımı</th><th style="width:31%">Veritabanı / Servis</th><th>Doğrulama Testi</th></tr></thead>
+  <tbody>
+    <tr><td>FR01</td><td>Kayıt, giriş, profil güncelleme ve rol bazlı menü erişimi</td><td><code>app_user</code>, <code>app_role</code>, JWT, RLS</td><td>AuthIT (7 test)</td></tr>
+    <tr><td>FR02</td><td>Ad, fiyat, publisher, developer, tür ve ürün tipine göre katalog araması</td><td><code>product</code>, <code>v_product_rating</code>, IX5</td><td>CatalogIT, DbSecurityIT</td></tr>
+    <tr><td>FR03</td><td>Ana oyun (sistem gereksinimi) ve DLC (bağlı ana oyun, özet) detayı</td><td><code>base_game</code>, <code>dlc</code>, <code>v_public_review</code></td><td>CatalogIT (5 test)</td></tr>
+    <tr><td>FR04</td><td>Sepet yönetimi; sahiplik, aktiflik ve DLC ön koşulu doğrulaması</td><td><code>CartService.validate</code>, <code>library_entry</code></td><td>CheckoutIT</td></tr>
+    <tr><td>FR05</td><td>Sipariş, kalem, ödeme ve kütüphane kayıtlarının atomik transaction akışı</td><td><code>CheckoutService</code> (T1/T2), V2 trigger'ları</td><td>CheckoutIT (17 test)</td></tr>
+    <tr><td>FR06</td><td>Başarılı/başarısız ödeme denemeleri ve kullanıcı sipariş geçmişi</td><td><code>payment_attempt</code>, <code>v_order_summary</code></td><td>CheckoutIT</td></tr>
+    <tr><td>FR07</td><td>Kişisel kütüphane ve yalnızca sahip olunan ana oyunlarda oynama oturumu</td><td><code>library_entry</code>, <code>play_session</code>, <code>v_library_playtime</code></td><td>LibraryReviewWishlistIT</td></tr>
+    <tr><td>FR08</td><td>Sahip olunan ana oyuna 1–5 puan ve yorum ekleme/güncelleme</td><td><code>review</code> (PK, CHECK, sahiplik FK)</td><td>LibraryReviewWishlistIT</td></tr>
+    <tr><td>FR09</td><td>İstek listesine ürün ekleme ve çıkarma</td><td><code>wishlist</code> (CASCADE FK, RLS)</td><td>LibraryReviewWishlistIT</td></tr>
+    <tr><td>FR10</td><td>Yönetici katalog, publisher, developer ve tür yönetimi</td><td><code>AdminCatalogService</code> (<code>app_admin</code>)</td><td>AdminIT (4 test)</td></tr>
+    <tr><td>FR11</td><td>Satış, sahiplik ve oynama analitik raporları ile canlı EXPLAIN</td><td><code>rpt_q1</code>–<code>rpt_q5</code>, <code>ReportService</code></td><td>ReportsIT (7 test)</td></tr>
+    <tr><td>FR12</td><td>Toplu sentetik veri yükleme, indeks deneyleri ve rol güvenlik testleri</td><td><code>data_loader</code>, V4 indeksleri, V5 RLS</td><td>DbSecurityIT (11 test)</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s2-2" data-toc="2">2.2 Veritabanına Yansıtılan İş Kuralları (BR01–BR09)</h2>
+<table>
+  <thead><tr><th style="width:7%">Kod</th><th style="width:43%">İş Kuralı</th><th>Veritabanı Uygulama Mekanizması</th></tr></thead>
+  <tbody>
+    <tr><td>BR01</td><td>Her ürün tam ve ayrık biçimde BASE_GAME veya DLC alt türündedir.</td><td>BEFORE ayrıklık + <code>DEFERRABLE INITIALLY DEFERRED</code> toplamlık trigger'ları.</td></tr>
+    <tr><td>BR02</td><td>Aynı kullanıcı aynı ürüne yalnızca bir kez sahip olur; sahiplik silinmez.</td><td><code>UNIQUE(user_id, product_id)</code> + <code>library_entry_immutable</code> trigger'ı.</td></tr>
+    <tr><td>BR03</td><td>Sipariş kalemleri <code>line_no</code> ile tanımlıdır; aynı ürün siparişte tekrar edemez.</td><td><code>PK (order_id, line_no)</code>, <code>UNIQUE(order_id, product_id)</code>, <code>CHECK(line_no &gt; 0)</code>.</td></tr>
+    <tr><td>BR04</td><td>Tamamlanan sipariş en az 1 kalem ve başarılı ödeme içerir; tutar kalem toplamıdır.</td><td><code>store_order_has_items</code>, <code>payment_attempt_guard</code>, <code>library_entry_source</code>.</td></tr>
+    <tr><td>BR05</td><td>DLC edinimi için ana oyuna önceden veya aynı sepette sahip olunmalıdır.</td><td><code>fk_dlc_base_game</code> + servis kilitli kontrolü + deferred trigger denetimi.</td></tr>
+    <tr><td>BR06</td><td>Oynama oturumu ve yorum yalnızca sahip olunan ana oyundadır; puan 1–5.</td><td><code>ck_review_rating</code>, <code>fk_review_ownership</code>, <code>play_session_guard</code>, kısmi tek açık oturum UQ.</td></tr>
+    <tr><td>BR07</td><td>Liste fiyatı değişse bile geçmiş satış birim fiyatı korunur.</td><td><code>order_item.unit_price_paid</code> ayrı saklanır; <code>order_item_guard</code> UPDATE'i engeller.</td></tr>
+    <tr><td>BR08</td><td>Kullanıcı ve ürün silinmez, pasife alınır; tamamlanan sipariş değiştirilemez.</td><td><code>ON DELETE RESTRICT</code>, <code>is_active</code> bayrağı, <code>store_order_state</code> durum makinesi.</td></tr>
+    <tr><td>BR09</td><td>PENDING → COMPLETED geçişi SUCCESS ödemeyle atomiktir; tek SUCCESS.</td><td>Kısmi <code>UNIQUE(order_id) WHERE status='SUCCESS'</code> + deferred tamamlama trigger'ı.</td></tr>
+  </tbody>
+</table>
+<div class="note">
+  <p><b>Katılım kuralı (her ürün ≥ 1 tür ve ≥ 1 geliştirici):</b> Bölüm 3.1'deki CLASSIFIED_AS ve DEVELOPS ilişkilerinde PRODUCT
+  tarafının total katılımı V2'deki üç <code>DEFERRABLE INITIALLY DEFERRED</code> constraint trigger ile COMMIT anında zorlanır:
+  <code>product_classification</code> (AFTER INSERT ON product), <code>product_genre_minimum</code> ve
+  <code>product_developer_minimum</code> (AFTER DELETE OR UPDATE). Servis katmanında <code>AdminCatalogService</code> boş tür veya
+  geliştirici listesini 400 ile reddeder. Otomatik testte (<code>SchemaConstraintsIT.productNeedsGenreAndDeveloper</code>) yalnızca
+  tür (GENRE) yolu sınanır; geliştirici (DEVELOPER) yolu 1 Aralık 2026 denetiminde izole veritabanında elle doğrulanmıştır
+  (Bölüm 7.5).</p>
+</div>
+
+<h2 id="s2-3" data-toc="2">2.3 Fonksiyonel Olmayan Gereksinimler</h2>
+<ul>
+  <li><b>Güvenlik ve en az yetki:</b> PUBLIC yetkileri kaldırılmış; müşteri ve yönetici SQL trafiği ayrı HikariCP havuzlarından
+  (<code>app_customer</code> ve <code>app_admin</code>) yürütülmüştür (ayrıntı: Bölüm 5.5). Şifreler BCrypt (maliyet 10) ile
+  saklanır; zayıf veya eksik <code>JWT_SECRET</code> ile uygulama başlamaz.</li>
+  <li><b>Eşzamanlılık ve tutarlılık:</b> Paralel ödeme istekleri <code>SELECT ... FOR UPDATE</code> satır kilitleri,
+  <code>checkout_key</code> / <code>request_key</code> idempotency anahtarları ve veritabanı UNIQUE kısıtlarıyla korunur.</li>
+  <li><b>Ölçeklenebilirlik ve tekrar üretilebilirlik:</b> Tüm yığın tek komutla Docker Compose üzerinden ayağa kalkar; sentetik veri
+  deterministik <code>seed=372</code> ile üretilip toplu (bulk) olarak yüklenir.</li>
+</ul>
+</section>
+
+<!-- ======================================================================= 3 -->
+<section>
+<h1 id="s3" data-toc="1">3. Kavramsal Tasarım (EER Diyagramı)</h1>
+<p>OyunPort kavramsal veri modeli, Elmasri &amp; Navathe'nin genişletilmiş varlık-ilişki (EER) gösterimiyle tasarlanmıştır [2].
+Katalog merkezindeki PRODUCT bir superclass olarak tanımlanmış; BASE_GAME ve DLC alt türleri total + disjoint specialization
+(<code>d</code> çemberi, superclass tarafında çift çizgi) ile ayrılmıştır. Böylece katalogda alt türü belirsiz bir ürün bulunamaz ve bir
+ürün aynı anda hem ana oyun hem DLC olamaz. Her DLC, REQUIRED_BY ilişkisiyle zorunlu olarak tek bir BASE_GAME varlığına bağlanır.</p>
+<p>Sipariş tarafında ORDER_ITEM, varlığı STORE_ORDER'a bağlı bir zayıf varlık (weak entity) olarak modellenmiştir: kısmi anahtarı
+<code>line_no</code>'dur ve sahibi olan siparişe tanımlayıcı ilişki CONTAINS ile bağlanır; tam anahtarı <code>(order_id, line_no)</code>
+olur. Çok değerli katalog ilişkileri (PRODUCT–GENRE, PRODUCT–DEVELOPER) ve kullanıcı-rol atamaları M:N ilişkilerle çözülür.
+Kullanıcı–ürün sahipliği (OWNS, M:N) edinim zamanı ve kaynak sipariş kalemi taşıdığı için LIBRARY_ENTRY adlı ilişki varlığı
+(associative entity) olarak gösterilmiştir; bu sayede sahipliğin kendisi SOURCES ve HAS_SESSION ilişkilerine katılabilir. Türetilmiş
+öznitelik <code>order_total</code> (kesikli elips) saklanmaz, kalemlerden hesaplanır (Bölüm 5.6). Kullanıcı → sipariş → ödeme denemesi
+→ kütüphane edinimi → oynama oturumu / yorum zinciri tüm yaşam döngüsünü izlenebilir kılar.</p>
+
+<h2 id="s3-1" data-toc="2">3.1 İlişkilerin Kardinalite ve Katılım Kısıtları</h2>
+<p>Aşağıdaki tablo, EER diyagramındaki (Şekil 1, Bölüm 3.2; büyütülmüş parçalar Ek B'de) her ilişki tipinin kardinalite oranını, iki taraftaki katılım (participation) türünü ve
+mantıksal modelde nasıl karşılandığını verir. "Total" katılım, ilgili varlığın her örneğinin ilişkiye en az bir kez katılması
+gerektiğini ifade eder.</p>
+<table class="small">
+  <thead><tr><th style="width:13%">İlişki</th><th style="width:22%">Katılan Varlıklar</th><th style="width:7%">Oran</th><th style="width:24%">Katılım</th><th>Mantıksal Karşılık</th></tr></thead>
+  <tbody>
+    <tr><td>HAS_ROLE</td><td>APP_USER – APP_ROLE</td><td>M:N</td><td>İki taraf da kısmi</td><td>USER_ROLE PK(user_id, role_id)</td></tr>
+    <tr><td>PUBLISHES</td><td>PUBLISHER – PRODUCT</td><td>1:N</td><td>PRODUCT total, PUBLISHER kısmi</td><td><code>product.publisher_id</code> NOT NULL FK</td></tr>
+    <tr><td>DEVELOPS</td><td>DEVELOPER – PRODUCT</td><td>M:N</td><td>PRODUCT total (≥ 1 geliştirici)</td><td>PRODUCT_DEVELOPER; ≥ 1 kuralı: <code>product_classification</code> + <code>product_developer_minimum</code> (V2, deferred)</td></tr>
+    <tr><td>CLASSIFIED_AS</td><td>PRODUCT – GENRE</td><td>M:N</td><td>PRODUCT total (≥ 1 tür)</td><td>PRODUCT_GENRE; ≥ 1 kuralı: <code>product_classification</code> + <code>product_genre_minimum</code> (V2, deferred)</td></tr>
+    <tr><td>Specialization</td><td>PRODUCT ⊃ BASE_GAME, DLC</td><td>—</td><td>Total + disjoint</td><td>Alt tür tabloları; PK = FK; BR01 trigger'ları</td></tr>
+    <tr><td>REQUIRED_BY</td><td>BASE_GAME – DLC</td><td>1:N</td><td>DLC total, BASE_GAME kısmi</td><td><code>dlc.base_game_id</code> NOT NULL FK</td></tr>
+    <tr><td>PLACES</td><td>APP_USER – STORE_ORDER</td><td>1:N</td><td>STORE_ORDER total</td><td><code>store_order.user_id</code> NOT NULL FK</td></tr>
+    <tr><td>CONTAINS (tanımlayıcı)</td><td>STORE_ORDER – ORDER_ITEM</td><td>1:N</td><td>İki taraf da total (sipariş ≥ 1 kalem)</td><td>PK(order_id, line_no); <code>store_order_has_items</code></td></tr>
+    <tr><td>ITEM_OF</td><td>PRODUCT – ORDER_ITEM</td><td>1:N</td><td>ORDER_ITEM total</td><td><code>order_item.product_id</code> NOT NULL FK</td></tr>
+    <tr><td>HAS_PAYMENT</td><td>STORE_ORDER – PAYMENT_ATTEMPT</td><td>1:N</td><td>PAYMENT_ATTEMPT total</td><td><code>payment_attempt.order_id</code> NOT NULL FK</td></tr>
+    <tr><td>OWNS (ilişki varlığı)</td><td>APP_USER – PRODUCT</td><td>M:N</td><td>İki taraf da kısmi</td><td>LIBRARY_ENTRY, UQ(user_id, product_id)</td></tr>
+    <tr><td>SOURCES</td><td>ORDER_ITEM – LIBRARY_ENTRY</td><td>1:1</td><td>LIBRARY_ENTRY total, ORDER_ITEM kısmi</td><td>FK + UQ(order_id, line_no)</td></tr>
+    <tr><td>HAS_SESSION</td><td>LIBRARY_ENTRY – PLAY_SESSION</td><td>1:N</td><td>PLAY_SESSION total</td><td><code>play_session.library_id</code> NOT NULL FK</td></tr>
+    <tr><td>WISHES</td><td>APP_USER – PRODUCT</td><td>M:N</td><td>İki taraf da kısmi</td><td>WISHLIST (ilişki özniteliği <code>added_at</code>)</td></tr>
+    <tr><td>REVIEWS</td><td>APP_USER – BASE_GAME</td><td>M:N</td><td>İki taraf da kısmi</td><td>REVIEW (rating, comment, created_at, updated_at)</td></tr>
+  </tbody>
+</table>
+</section>
+
+<section class="wide">
+  <h2 id="s3-2" data-toc="2">3.2 Kavramsal EER Diyagramı (Chen / Elmasri Gösterimi)</h2>
+  <figure style="margin:0">
+    <div class="diagram"><img src="../../final-evidence/eer.svg" style="width:279mm" alt="OyunPort EER diyagramı"></div>
+    <p class="legend"><b>Gösterim:</b> dikdörtgen = varlık; çift dikdörtgen = zayıf varlık; eşkenar dörtgen = ilişki; çift eşkenar dörtgen =
+    tanımlayıcı ilişki; dikdörtgen içinde eşkenar dörtgen = ilişki varlığı; elips = öznitelik; altı çizili = anahtar öznitelik (aday anahtarların
+    her biri); kesikli alt çizgi = kısmi anahtar; kesikli elips = türetilmiş öznitelik; çift çizgi = total (zorunlu) katılım; tek çizgi = kısmi
+    katılım; 1 / M / N = kardinalite oranı; d = ayrık (disjoint) özelleşme, ⊂ = alt sınıf yönü. Yabancı anahtarlar kavramsal modelde öznitelik
+    olarak gösterilmez; ilişkilerle ifade edilir.</p>
+    <figcaption>Şekil 1. OyunPort kavramsal EER diyagramı (13 varlık tipi — biri ilişki varlığı —, 14 ilişki tipi, total + disjoint specialization).
+    Kaynak: <code>docs/final-evidence/eer.svg</code> (Graphviz, <code>docs/diagrams/eer.py</code>). Baskı için büyütülmüş parçalar: Ek B, Şekil B1–B3.</figcaption>
+  </figure>
+</section>
+
+<!-- ======================================================================= 4 -->
+<section>
+<h1 id="s4" data-toc="1">4. Mantıksal Tasarım, Normalizasyon ve Şema Diyagramları</h1>
+<p>Kavramsal EER modeli, standart EER-ilişkisel dönüşüm kurallarıyla 18 ilişkiye (tabloya) dönüştürülmüştür [2]. Superclass/subclass
+ayrımı için ortak tablo + alt tür tabloları yaklaşımı seçilmiş; <code>BASE_GAME.product_id</code> ve <code>DLC.product_id</code> hem
+birincil anahtar (PK) hem de <code>PRODUCT.product_id</code>'ye referans veren yabancı anahtar (FK) olarak tanımlanmıştır. Zayıf varlık
+ORDER_ITEM, sahibinin anahtarı ile kısmi anahtarının birleşimini PK alır. M:N ilişkiler (HAS_ROLE, DEVELOPS, CLASSIFIED_AS, WISHES,
+REVIEWS) iki tarafın anahtarlarını içeren ayrı tablolara; 1:N ilişkiler N tarafındaki NOT NULL yabancı anahtara dönüştürülmüştür.
+V1 migration dosyasındaki 18 tablo ve 22 yabancı anahtar, migration'lardan kurulan test veritabanında otomatik testlerle
+(<code>SchemaConstraintsIT</code>), canlı veritabanında ise salt okunur katalog sorgusuyla doğrulanmıştır.</p>
+
+<h2 id="s4-1" data-toc="2">4.1 Uygulanan 18 İlişki ve Temel Anahtarlar</h2>
+<table>
+  <thead><tr><th style="width:19%">Alan</th><th style="width:38%">İlişkiler (Tablolar)</th><th>Öne Çıkan Anahtar / Kısıtlar</th></tr></thead>
+  <tbody>
+    <tr><td>Kimlik ve Yetki (3)</td><td>APP_USER, APP_ROLE, USER_ROLE</td><td><code>email</code> UNIQUE + küçük harf CHECK; BCrypt hash</td></tr>
+    <tr><td>Katalog (8)</td><td>PUBLISHER, DEVELOPER, GENRE, PRODUCT, BASE_GAME, DLC, PRODUCT_GENRE, PRODUCT_DEVELOPER</td><td><code>list_price ≥ 0</code>; <code>DLC.base_game_id → BASE_GAME</code>; <code>base_game_id ≠ product_id</code></td></tr>
+    <tr><td>Sipariş ve Sahiplik (5)</td><td>STORE_ORDER, ORDER_ITEM, PAYMENT_ATTEMPT, LIBRARY_ENTRY, WISHLIST</td><td><code>checkout_key</code>, <code>request_key</code> UQ; kısmi tek SUCCESS; <code>(user_id, product_id)</code> UQ</td></tr>
+    <tr><td>Kullanıcı Etkinliği (2)</td><td>PLAY_SESSION, REVIEW</td><td>Kısmi tek açık oturum UQ; <code>rating 1–5</code>; sahiplik FK'si</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s4-2" data-toc="2">4.2 Normalizasyon (1NF → 2NF → 3NF → BCNF)</h2>
+<p>Her ilişki için önce aday anahtarlar (CK) ve önemsiz olmayan fonksiyonel bağımlılıklar (FD) belirlenmiş, ardından normal formlar
+sırasıyla denetlenmiştir [2]. Bir bağımlılığın FD olarak kabul edilip edilmediği <b>kaynağına göre</b> ayrılmıştır:</p>
+<ol>
+  <li><b>Veritabanının zorladığı kural</b> — PK, UNIQUE, CHECK, FK veya trigger ile her yazma işleminde garanti edilir. FD olarak kabul
+  edilir ve normal form sınıflandırmasına katılır.</li>
+  <li><b>Yalnızca uygulamanın uyduğu kural</b> — servis kodu ve veri üreticisi her zaman bu kurala uygun yazar, ancak veritabanı kurala
+  aykırı bir yazmayı engellemez. FD olarak varsayıldığında sonucun ne olacağı ayrıca belirtilir.</li>
+  <li><b>Veri özelliği</b> — mevcut veride gözlenir. Tek başına FD kanıtı değildir; yalnızca 1. veya 2. türdeki kuralın şimdiye kadar
+  ihlal edilmediğini gösterir.</li>
+</ol>
+<p>Bu ayrıma göre <b>16 tablo BCNF'dedir</b>. LIBRARY_ENTRY ve PAYMENT_ATTEMPT tablolarında ise bilinçli olarak tutulan iki fazlalık
+bulunur; bunların normal form etkisi, gerekçesi ve tutarlılık mekanizması Bölüm 4.2.1'de verilmiştir. Şema bu bölüm için değiştirilmemiştir.</p>
+
+<h3>1NF — Atomik değerler, tekrarlayan grup yok</h3>
+<p>Tüm sütunlar atomiktir; dizi, liste veya virgülle ayrılmış değer içeren sütun yoktur. Çok değerli olabilecek bilgiler (bir ürünün
+birden fazla türü/geliştiricisi, bir kullanıcının birden fazla rolü, bir siparişin birden fazla kalemi) PRODUCT_GENRE,
+PRODUCT_DEVELOPER, USER_ROLE ve ORDER_ITEM tablolarında ayrı satırlar olarak tutulur. Her tablonun bir birincil anahtarı vardır;
+dolayısıyla 18 tablonun tamamı 1NF'dedir.</p>
+
+<h3>2NF — Bileşik anahtarın bir parçasına kısmi bağımlılık yok</h3>
+<p>Kısmi bağımlılık yalnızca bileşik aday anahtarı olan ilişkilerde ortaya çıkabilir; tüm aday anahtarları tek sütunlu olan 11 tablo
+1NF'de olduğu için doğrudan 2NF'dedir. Bileşik aday anahtarı olan 7 tablo (PK'sı bileşik 6 tablo ve bileşik aday anahtarları bulunan
+LIBRARY_ENTRY) ayrı ayrı incelenmiştir:</p>
+<ul>
+  <li><code>USER_ROLE</code>, <code>PRODUCT_GENRE</code>, <code>PRODUCT_DEVELOPER</code>: anahtar dışı sütun yoktur (tüm-anahtar
+  ilişkiler); kısmi bağımlılık oluşamaz.</li>
+  <li><code>WISHLIST(user_id, product_id, added_at)</code>: <code>added_at</code> kullanıcı–ürün çiftinin listeye eklenme anıdır, yalnız
+  kullanıcıya veya yalnız ürüne bağlı değildir.</li>
+  <li><code>ORDER_ITEM(order_id, line_no, product_id, unit_price_paid)</code>: anahtar dışı sütunlar anahtarın tamamına bağlıdır.
+  Örneğin siparişin <code>created_at</code> veya <code>user_id</code> değeri bu tabloya konsaydı <code>order_id → created_at</code>
+  kısmi bağımlılığı 2NF'yi bozardı; bu bilgiler STORE_ORDER'da tutulur.</li>
+  <li><code>REVIEW(user_id, base_game_id, rating, comment, created_at, updated_at)</code>: puan ve yorum kullanıcı–oyun çiftine aittir;
+  kullanıcının <code>display_name</code>'i veya oyunun <code>title</code>'ı tabloya alınmamıştır (aksi hâlde
+  <code>user_id → display_name</code> kısmi bağımlılığı oluşurdu).</li>
+  <li><code>LIBRARY_ENTRY</code>: PK tek sütundur (<code>library_id</code>); bileşik aday anahtarları
+  <code>(user_id, product_id)</code>, <code>(order_id, line_no)</code> ve kısıtlardan türeyen <code>(order_id, product_id)</code>'dir.
+  Veritabanının zorladığı <code>order_id → user_id</code> bağımlılığının sağ tarafı asal (prime) bir öznitelik olduğundan 2NF'yi bozmaz.
+  <code>acquired_at</code> için uygulama kuralının koşullu etkisi Bölüm 4.2.1'dedir.</li>
+</ul>
+
+<h3>3NF — Anahtar dışı sütunlar arasında geçişli bağımlılık yok</h3>
+<p>Veritabanının zorladığı FD'ler açısından hiçbir tabloda anahtar → anahtar dışı sütun → başka anahtar dışı sütun zinciri yoktur.
+Tasarımda bilinçli olarak dışarıda bırakılan tipik geçişli bağımlılıklar şunlardır:</p>
+<ul>
+  <li>PRODUCT yalnızca <code>publisher_id</code> taşır; publisher <code>name</code> / <code>country</code> kopyalanmaz
+  (<code>product_id → publisher_id → name</code> zinciri önlenir).</li>
+  <li>ORDER_ITEM ürün <code>title</code> veya <code>list_price</code> taşımaz (<code>(order_id, line_no) → product_id → title</code>
+  önlenir). <code>unit_price_paid</code> ise <code>product_id</code>'nin fonksiyonu değildir: aynı ürün farklı zamanlarda farklı fiyattan
+  satılabilir (BR07); bu nedenle kalem düzeyinde saklanması bir tekrar değil, tarihsel bir olgudur.</li>
+  <li>DLC ana oyunun adını taşımaz; yalnızca <code>base_game_id</code> referansı vardır.</li>
+  <li>Türetilebilir değerler (sipariş toplamı, toplam oynama süresi, ortalama puan) tablolara yazılmaz; <code>v_order_summary</code>,
+  <code>v_library_playtime</code> ve <code>v_product_rating</code> view'larından hesaplanır. STORE_ORDER'da
+  <code>status → completed_at</code> bir FD değildir (tamamlanan her siparişin zamanı farklıdır); iki sütun arasındaki tutarlılık CHECK
+  kısıtıyla sağlanır.</li>
+  <li>İstisna adayı: <code>PAYMENT_ATTEMPT.amount</code> uygulama kuralı gereği sipariş kalem toplamına eşittir; bu kural FD sayılırsa
+  geçişli bağımlılık oluşur (Bölüm 4.2.1).</li>
+</ul>
+
+<h3>BCNF — Her belirleyici bir süper anahtardır</h3>
+<p>3NF'den BCNF'ye geçişte kritik olan, birden fazla (ve örtüşen) aday anahtara sahip tablolar ile anahtar olmayan bir belirleyicinin
+asal bir özniteliği belirlediği durumlardır. APP_USER ({user_id}, {email}), APP_ROLE, GENRE, STORE_ORDER ({order_id}, {checkout_key}) ve
+ORDER_ITEM ({order_id, line_no}, {order_id, product_id}) tablolarında her önemsiz olmayan FD'nin sol tarafı bir aday anahtardır. Özellikle
+ORDER_ITEM'daki <code>(order_id, product_id) → line_no</code> bağımlılığı, belirleyicisi <code>UNIQUE(order_id, product_id)</code> ile
+tanımlı bir aday anahtar olduğu için BCNF'yi ihlal etmez. Sonuç:</p>
+<ul>
+  <li><b>16 tablo BCNF'dedir</b> (Tablo 4.2'de LIBRARY_ENTRY ve PAYMENT_ATTEMPT dışındaki tüm satırlar).</li>
+  <li><b>LIBRARY_ENTRY BCNF'de değildir:</b> veritabanının zorladığı <code>order_id → user_id</code> bağımlılığının belirleyicisi
+  <code>order_id</code> süper anahtar değildir (aynı siparişin birden fazla kalemi vardır). <code>user_id</code> asal olduğundan tablo
+  bu FD bakımından 3NF'dedir.</li>
+  <li><b>PAYMENT_ATTEMPT</b> yalnızca veritabanının zorladığı FD'lere göre BCNF'dedir; <code>order_id → amount</code> uygulama kuralı
+  FD sayılırsa 3NF'yi sağlamaz (2NF'de kalır).</li>
+</ul>
+
+<div class="tcap">Tablo 4.2 — Aday anahtarlar, fonksiyonel bağımlılıklar ve normal form denetimi</div>
+<table>
+  <thead><tr><th style="width:15%">Tablo</th><th style="width:20%">Aday Anahtarlar</th><th>Önemsiz Olmayan FD'ler</th><th style="width:10%">En Yüksek NF</th></tr></thead>
+  <tbody>
+    <tr><td>APP_USER</td><td>{user_id}, {email}</td><td>user_id → email, display_name, password_hash, created_at, is_active; email → user_id</td><td>BCNF</td></tr>
+    <tr><td>APP_ROLE</td><td>{role_id}, {role_name}</td><td>role_id → role_name; role_name → role_id</td><td>BCNF</td></tr>
+    <tr><td>USER_ROLE</td><td>{user_id, role_id}</td><td>— (tüm-anahtar)</td><td>BCNF</td></tr>
+    <tr><td>PUBLISHER</td><td>{publisher_id}</td><td>publisher_id → name, country</td><td>BCNF</td></tr>
+    <tr><td>DEVELOPER</td><td>{developer_id}</td><td>developer_id → name, country</td><td>BCNF</td></tr>
+    <tr><td>GENRE</td><td>{genre_id}, {name}</td><td>genre_id → name; name → genre_id</td><td>BCNF</td></tr>
+    <tr><td>PRODUCT</td><td>{product_id}</td><td>product_id → publisher_id, title, description, list_price, release_date, is_active</td><td>BCNF</td></tr>
+    <tr><td>BASE_GAME</td><td>{product_id}</td><td>product_id → minimum_requirements</td><td>BCNF</td></tr>
+    <tr><td>DLC</td><td>{product_id}</td><td>product_id → base_game_id, content_summary</td><td>BCNF</td></tr>
+    <tr><td>PRODUCT_GENRE</td><td>{product_id, genre_id}</td><td>— (tüm-anahtar)</td><td>BCNF</td></tr>
+    <tr><td>PRODUCT_DEVELOPER</td><td>{product_id, developer_id}</td><td>— (tüm-anahtar)</td><td>BCNF</td></tr>
+    <tr><td>WISHLIST</td><td>{user_id, product_id}</td><td>(user_id, product_id) → added_at</td><td>BCNF</td></tr>
+    <tr><td>STORE_ORDER</td><td>{order_id}, {checkout_key}</td><td>order_id → user_id, status, created_at, completed_at, checkout_key; checkout_key → order_id</td><td>BCNF</td></tr>
+    <tr><td>ORDER_ITEM</td><td>{order_id, line_no}, {order_id, product_id}</td><td>(order_id, line_no) → product_id, unit_price_paid; (order_id, product_id) → line_no</td><td>BCNF</td></tr>
+    <tr class="changed"><td><b>PAYMENT_ATTEMPT</b></td><td>{payment_id}, {request_key}</td><td>payment_id → order_id, amount, status, attempted_at, request_key; request_key → payment_id. <i>order_id → amount yalnızca uygulama kuralıdır (veritabanı garanti etmez).</i></td><td><b>BCNF³</b></td></tr>
+    <tr class="changed"><td><b>LIBRARY_ENTRY</b></td><td>{library_id}, {user_id, product_id}, {order_id, line_no}, {order_id, product_id}¹</td><td>library_id → user_id, product_id, order_id, line_no, acquired_at; diğer aday anahtarlar → library_id; <b>order_id → user_id</b> (trigger ile zorlanır)</td><td><b>3NF²</b></td></tr>
+    <tr><td>PLAY_SESSION</td><td>{session_id}</td><td>session_id → library_id, started_at, ended_at</td><td>BCNF</td></tr>
+    <tr><td>REVIEW</td><td>{user_id, base_game_id}</td><td>(user_id, base_game_id) → rating, comment, created_at, updated_at</td><td>BCNF</td></tr>
+  </tbody>
+</table>
+<p class="tnote">¹ Ayrıca bildirilmemiştir; <code>UNIQUE(order_id, line_no)</code>, ORDER_ITEM'daki <code>UNIQUE(order_id, product_id)</code> ve
+<code>library_entry_source</code>'un ürün eşitliği denetiminden çıkar (canlı veride tekrar eden çift: 0).
+² <code>order_id → user_id</code> nedeniyle BCNF değildir. <code>acquired_at = store_order.completed_at</code> uygulama kuralı FD sayılırsa
+2NF de sağlanmaz (Tablo 4.3). ³ Yalnızca veritabanının zorladığı FD'lere göre; <code>order_id → amount</code> uygulama kuralı FD
+sayılırsa 3NF sağlanmaz, tablo 2NF'dedir (Tablo 4.3).</p>
+
+<h3 id="s4-2-1" data-toc="2">4.2.1 Bilinçli Fazlalıklar: LIBRARY_ENTRY ve PAYMENT_ATTEMPT</h3>
+<div class="tcap">Tablo 4.3 — Bağımlılığın kaynağı (veritabanı kısıtı / uygulama kuralı / veri özelliği) ve normal form etkisi</div>
+<table class="small">
+  <thead><tr><th style="width:15%">Bağımlılık</th><th style="width:24%">1. Veritabanı kısıtı</th><th style="width:19%">2. Uygulama kuralı</th><th style="width:17%">3. Veri özelliği (canlı, 1.12.2026, salt okunur)</th><th>Normal form etkisi</th></tr></thead>
+  <tbody>
+    <tr><td><b>LIBRARY_ENTRY</b><br><code>order_id → user_id</code></td>
+      <td><b>Var.</b> <code>library_entry_source</code> (deferred, INSERT) kaydın <code>user_id</code>'sini kaynak siparişin sahibiyle
+      karşılaştırır; <code>library_entry_immutable</code> kaydın, <code>store_order_state</code> siparişin <code>user_id</code>'sinin
+      değiştirilmesini engeller.</td>
+      <td>T2 tüm kalemler için oturum kullanıcısını yazar.</td>
+      <td>Aynı siparişte farklı kullanıcı: <b>0</b>. Başka bir kayıtla aynı <code>order_id</code>'yi paylaşan kayıt: <b>431.408</b>
+      (<code>order_id</code> süper anahtar değil).</td>
+      <td><b>BCNF ihlali</b> (belirleyici süper anahtar değil). <code>user_id</code> asal olduğundan 3NF korunur.</td></tr>
+    <tr><td><b>LIBRARY_ENTRY</b><br><code>acquired_at = store_order.completed_at</code></td>
+      <td><b>Yok.</b> Hiçbir CHECK veya trigger iki sütunu karşılaştırmaz.</td>
+      <td>T2 aynı transaction'da iki sütuna da <code>now()</code> yazar (PostgreSQL'de transaction başlangıç zamanı; iki değer eşittir).
+      Veri üreticisi de eşit değer üretir.</td>
+      <td>Eşit: <b>539.420 / 539.420</b>. Aynı siparişte farklı <code>acquired_at</code>: <b>0</b>.</td>
+      <td>Veritabanının zorladığı bir FD değildir; sınıflandırmaya katılmamıştır. FD sayılırsa <code>order_id → acquired_at</code>, asal
+      olmayan <code>acquired_at</code>'in aday anahtar <code>(order_id, line_no)</code>'nun bir parçasına <b>kısmi bağımlılığı</b> olur → 2NF ihlali.</td></tr>
+    <tr><td><b>PAYMENT_ATTEMPT</b><br><code>order_id → amount</code><br>(amount = Σ unit_price_paid)</td>
+      <td><b>Kısmen.</b> <code>payment_attempt_guard</code> yalnızca INSERT anında tutarı o anki kalem toplamıyla karşılaştırır ve kaydın
+      değiştirilmesini engeller. <code>order_item_guard</code> PENDING siparişte kalem eklemeye/silmeye izin verdiğinden, iki deneme
+      arasında kalemler değişirse aynı siparişin denemeleri farklı tutar taşıyabilir; FD veritabanınca garanti edilmez.</td>
+      <td>Kalemler yalnızca T1'de eklenir; sipariş kalemlerini sonradan değiştiren bir API yoktur.</td>
+      <td>Birden çok denemesi olan <b>53.943</b> siparişin <b>0</b>'ında farklı tutar; kalem toplamından farklı deneme: <b>0</b>.</td>
+      <td>Zorlanan FD'lere göre BCNF. FD sayılırsa <code>payment_id → order_id → amount</code> <b>geçişli bağımlılık</b>
+      (<code>order_id</code> süper anahtar değil, <code>amount</code> asal değil) → 3NF/BCNF ihlali; tablo 2NF'dedir.</td></tr>
+  </tbody>
+</table>
+<p class="tnote">Sayımlar canlı veritabanında <code>default_transaction_read_only=on</code> oturumunda alınmıştır:
+<code>docs/final-evidence/raw/normalization_fd_checks_live.txt</code>.</p>
+
+<p><b>Neden ayrıştırılmadı?</b> LIBRARY_ENTRY için BCNF ayrıştırması, <code>user_id</code>'yi tablodan çıkarıp sahibi kaynak sipariş
+üzerinden türetmek olurdu. Bu durumda (1) BR02 tekil sahiplik kuralı bildirimsel <code>UNIQUE(user_id, product_id)</code> yerine
+tablolar arası bir trigger denetimine dönüşür ve eşzamanlı satın almalarda ek kilitleme gerektirir; (2) REVIEW'un sahiplik FK'si
+<code>fk_review_ownership (user_id, base_game_id) → library_entry (user_id, product_id)</code> tanımlanamaz; (3) RLS politikası
+<code>library_entry_customer_own</code> (<code>user_id = app_current_user_id()</code>) her erişimde STORE_ORDER ile birleştirme gerektirir
+(karşılaştırma için PAYMENT_ATTEMPT politikası sahibi <code>EXISTS</code> alt sorgusuyla STORE_ORDER üzerinden bulur).
+<code>acquired_at</code>, kavramsal modelde sahiplik ilişkisinin (OWNS / LIBRARY_ENTRY) özniteliğidir (Bölüm 3); şemada
+<code>completed_at</code>'e eşitliği kısıt olarak tanımlanmamıştır. PAYMENT_ATTEMPT.<code>amount</code> ise ara raporun §4.4 bölümünde
+tanımlandığı gibi "ilgili denemenin tutarı"dır: her denemede tahsil edilmek istenen tutarın değiştirilemeyen denetim izidir (audit
+snapshot). Ayrıştırma, yani tutarın kalemlerden yeniden hesaplanması, bu denetim izini kaybettirir.</p>
+<p><b>Tutarlılık nasıl korunuyor?</b> <code>library_entry_source</code> (DEFERRABLE INITIALLY DEFERRED) her kütüphane kaydının kullanıcı
+ve ürününü kaynak sipariş kalemiyle karşılaştırır; <code>library_entry_immutable</code> ve <code>store_order_state</code> bu değerlerin
+sonradan değiştirilmesini engeller; <code>payment_attempt_guard</code> her denemenin tutarını eklendiği anda kalem toplamıyla karşılaştırır.
+<code>datagen/sql/30_validate.sql</code> iki kuralı ayrıca denetler ("kütüphane kullanıcı/ürün kaynak kalemle tutarsız" ve "ödeme tutarı
+kalem toplamından farklı": 0 ihlal).</p>
+
+<h2 id="s4-3" data-toc="2">4.3 İlişkisel Şema Diyagramı</h2>
+<p>Şekil 2, V1 migration dosyasından otomatik üretilen ilişkisel şemayı (18 tablo, 22 FK) bir sonraki yatay sayfada tek parça olarak
+verir; baskıda okunabilirlik için büyütülmüş üç parçası Ek B'dedir (Şekil B4–B6).</p>
+</section>
+
+<section class="wide">
+  <figure style="margin:0">
+    <div class="diagram"><img src="../../final-evidence/schema.svg" style="width:279mm" alt="OyunPort ilişkisel şema diyagramı"></div>
+    <p class="legend"><b>Gösterim:</b> her kutu bir tablodur; kalın altı çizili sütunlar birincil anahtardır. PK = birincil anahtar,
+    FK = yabancı anahtar, UQ = UNIQUE kısıtın (tekil veya bileşik) üyesi, pUQ = kısmi UNIQUE indeks (<code>uq_one_successful_payment</code>,
+    <code>uq_play_session_one_open</code>); ∅ = NULL olabilen sütun (diğerleri NOT NULL). Oklar FK sütunundan referans verilen PK'ya
+    yönelir; turuncu oklar <code>ON DELETE CASCADE</code>, lacivert oklar <code>ON DELETE RESTRICT</code> davranışındadır; tüm FK'ler
+    <code>ON UPDATE RESTRICT</code>'tir (Bölüm 5.4).</p>
+    <figcaption>Şekil 2. OyunPort ilişkisel şema diyagramı (18 tablo, 22 FK; <code>V1__core_schema.sql</code>'den <code>docs/diagrams/schema.py</code>
+    ile üretilmiştir; <code>docs/final-evidence/schema.svg</code>).</figcaption>
+  </figure>
+</section>
+
+<!-- ======================================================================= 5 -->
+<section>
+<h1 id="s5" data-toc="1">5. Tasarımın Uyarlanması</h1>
+<h2 id="s5-1" data-toc="2">5.1 Üç Katmanlı Mimari, JDBC Erişimi, Transaction ve Güvenlik</h2>
+<p>Uygulama üç katmanlı mimariyle geliştirilmiştir: istemci tarafında <b>React 18.3.1 / TypeScript</b> uygulaması <b>nginx 1.27.5</b>
+üzerinden sunulur ve <code>/api</code> isteklerini ters vekille servis katmanına iletir. Servis katmanı <b>Java 21 / Spring Boot 3.5.16</b>
+üzerinde çalışır ve veritabanına ORM (Hibernate/JPA) kullanmadan doğrudan <b>PostgreSQL JDBC 42.7.11</b> sürücüsü ve
+<code>PreparedStatement</code> ile erişir. Bağlantı havuzlaması HikariCP ile rol bazlı iki ayrı havuza ayrılmıştır (Şekil 3). Yerel kurulumda TLS
+yapılandırılmamıştır; tarayıcı–nginx–backend iletişimi 127.0.0.1 üzerinden HTTP'dir.</p>
+
+<figure class="keep">
+  <div class="arch">
+    <div class="box"><div class="hd">1. Sunum Katmanı</div><div class="bd"><b>React 18 / TypeScript</b><br>Vite SPA + nginx :8080<br>Mağaza • Sepet • Ödeme<br>Kütüphane • Admin Panel<br><b>HTTP REST (/api)</b></div></div>
+    <div class="link">JWT<br>Bearer<span class="ar"></span></div>
+    <div class="box"><div class="hd">2. Uygulama Katmanı (JDBC)</div><div class="bd"><b>Spring Boot 3.5.16 • Java 21</b><br>ORM yok • PreparedStatement • T1/T2 Tx
+      <div class="pool"><b>HikariCP customer-pool (20)</b><br>app_customer rolü + SET LOCAL user_id</div>
+      <div class="pool"><b>HikariCP admin-pool (5)</b><br>app_admin rolü (katalog ve raporlar)</div></div></div>
+    <div class="link">JDBC<span class="ar"></span></div>
+    <div class="box db"><div class="hd">3. Veri Katmanı (VTYS)</div><div class="bd"><b>PostgreSQL 16.14 (Alpine)</b><br>Flyway V1–V6 (db_admin)<br>18 tablo • 22 FK • 22 CHECK<br>18 trigger • 12 view • 41 indeks<br><b>RLS: 9 tablo / 17 politika</b><br>Ek roller: reporting_readonly, data_loader</div></div>
+  </div>
+  <figcaption>Şekil 3. OyunPort üç katmanlı uygulama mimarisi ve rol ayrıştırmalı JDBC bağlantı modeli (yerel kurulum: HTTP, TLS yok).</figcaption>
+</figure>
+
+<p><b>İki Aşamalı Transaction Yönetimi (T1/T2):</b> Satın alma süreci açık <code>BEGIN / COMMIT / ROLLBACK</code> sınırlarıyla yönetilir
+(JDBC'de <code>setAutoCommit(false)</code>, <code>commit()</code>, <code>rollback()</code>). <b>T1 (Sipariş Oluşturma)</b> adımında
+kullanıcı, ürün aktifliği, mevcut sahiplik ve DLC ön koşulu denetlenir; <code>STORE_ORDER(PENDING)</code> ve <code>ORDER_ITEM</code>
+kayıtları atomik biçimde eklenir (hata hâlinde kalemsiz sipariş kalmaz). <b>T2 (Ödeme Tamamlama)</b> adımında <code>APP_USER</code> ve
+<code>STORE_ORDER</code> satırları <code>SELECT ... FOR UPDATE</code> ile kilitlenir; başarılı ödemede <code>PAYMENT_ATTEMPT(SUCCESS)</code>,
+<code>LIBRARY_ENTRY</code> kayıtları ve <code>status='COMPLETED'</code> güncellemesi tek transaction'da gerçekleşir. Başarısız ödeme
+(<code>FAILED</code>) ayrı kalıcı işlemde saklanır; sipariş <code>PENDING</code> kalır ve yeniden denenebilir. T2 ortasında oluşan bir
+hatada hiçbir kısmi kaydın kalmadığı backend testinde, test kancasıyla bilinçli hata üretilerek doğrulanmıştır
+(<code>CheckoutIT.rollbackLeavesNoPartialRecords</code>).</p>
+<p><b>Güvenlik ve JWT Politikası:</b> 9 tabloda satır düzeyi güvenlik (RLS) etkindir ve toplam 17 politika tanımlıdır (8'i
+<code>app_customer</code> rolünü yalnızca kendi satırlarıyla sınırlar, 9'u toplu yükleme rolü <code>data_loader</code> içindir); bir müşterinin
+başka kullanıcının siparişine erişimi 404, yönetim uç noktalarına erişimi 403 ile reddedilir. Güvenlik denetiminde saptanan sabit varsayılan
+<code>JWT_SECRET</code> kaldırılmış; <code>JwtSecretPolicy</code> ile eksik, boş, 32 bayttan kısa, yer tutucu veya eski yayımlanmış
+anahtarlarla Spring Boot başlangıcı engellenmiştir. <code>scripts/setup-env.sh</code> rastgele anahtar üretip yalnızca Git dışındaki
+<code>.env</code> dosyasına (izin 600) yazar; eski anahtarla imzalı sahte ADMIN/müşteri token'ları 401 ile reddedilir.</p>
+
+<h2 id="s5-2" data-toc="2">5.2 Yazılım, Donanım Ortam Bilgileri ve Seçilen VTYS</h2>
+<p>Proje, Linux üzerinde konteynerize edilerek tek makinede geliştirilmiş ve ölçülmüştür. VTYS olarak <b>PostgreSQL 16.14</b> seçilmesinin
+temel teknik gerekçeleri şunlardır: (1) EER total-disjoint specialization ve sipariş-kalem bütünlüğü için <code>DEFERRABLE INITIALLY DEFERRED</code>
+constraint trigger desteği; (2) sipariş başına tek <code>SUCCESS</code> ödeme ve oyun başına tek açık oynama oturumu için kısmi (partial)
+<code>UNIQUE</code> indeks desteği; (3) kullanıcı izolasyonu için yerleşik Row-Level Security (RLS) ve <code>security_invoker</code> view
+desteği; (4) pencere fonksiyonları, CTE, <code>FILTER</code> ifadeleri ve ayrıntılı <code>EXPLAIN (ANALYZE, BUFFERS)</code> maliyet analizi [3].</p>
+<table>
+  <thead><tr><th style="width:24%">Katman / Bileşen</th><th>Kullanılan Sürüm ve Yapılandırma</th></tr></thead>
+  <tbody>
+    <tr><td>Ana Makine ve Donanım</td><td>Linux 7.0.0-43-generic (x86_64; 30.11.2026 ölçümleri), 16 çekirdek CPU, 15 GB RAM, NVMe SSD</td></tr>
+    <tr><td>Konteyner Altyapısı</td><td>Docker 29.7.1, Docker Compose v5.4.0 (izole <code>oyunport</code> ve <code>oyunport-audit</code> yığınları)</td></tr>
+    <tr><td>VTYS (db servisi)</td><td>PostgreSQL 16.14 (<code>postgres:16-alpine</code>); <code>shm_size=1gb</code>, <code>shared_buffers=256MB</code>, <code>work_mem=16MB</code>, <code>maintenance_work_mem=256MB</code>, <code>track_io_timing=on</code></td></tr>
+    <tr><td>Backend (backend servisi)</td><td>OpenJDK 21 LTS, Spring Boot 3.5.16, Spring Security 6.5.11, PostgreSQL JDBC 42.7.11, HikariCP 6.3.3, Flyway 11.7.2, jjwt 0.12.6 (ORM yok)</td></tr>
+    <tr><td>Frontend (web servisi)</td><td>React 18.3.1, TypeScript 5.6.3, Vite 5.4.11, Vitest 2.1.8, nginx 1.27.5</td></tr>
+    <tr><td>Veri Üretimi ve Test</td><td>Python 3.12.3 (yalnızca standart kütüphane), JUnit 5, Testcontainers 1.21.4</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s5-3" data-toc="2">5.3 Tabloların Oluşturulması (Flyway V1–V6)</h2>
+<p>Şema ve veritabanı nesneleri, şema sahibi <code>db_admin</code> rolüyle çalışan 6 sıralı Flyway migration dosyasıyla kurulur [6]:
+<code>V1__core_schema.sql</code> (18 tablo, 22 FK, 22 CHECK, 8 UQ, 2 kısmi UQ, 8 FK indeksi), <code>V2__integrity_triggers.sql</code>
+(8 BEFORE + 10 DEFERRED trigger), <code>V3__views_and_analytics.sql</code> (12 view), <code>V4__performance_indexes.sql</code> (5 deney
+adayı ikincil indeks), <code>V5__db_roles_privileges_rls.sql</code> (4 uygulama rolü — <code>app_customer</code>, <code>app_admin</code>,
+<code>reporting_readonly</code>, <code>data_loader</code> —, <code>REVOKE ALL FROM PUBLIC</code>, 9 RLS tablosu / 17 politika,
+2 <code>SECURITY DEFINER</code> giriş/kayıt fonksiyonu) ve <code>V6__seed_reference_data.sql</code> (roller ve demo yönetici hesabı).
+Beşinci rol olan şema sahibi <code>db_admin</code> (süper kullanıcı değil; yalnızca <code>CREATEROLE</code>) migration'lardan önce
+PostgreSQL ilk başlatma betiği <code>db/init/01-create-db-admin.sh</code> ile oluşturulur. Aşağıda specialization yapısını kuran DDL,
+V1'den birebir alıntılanmıştır:</p>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V1__core_schema.sql" data-from="CREATE TABLE base_game (" data-caption="V1__core_schema.sql — birebir alıntı (base_game)"></pre>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V1__core_schema.sql" data-from="CREATE TABLE dlc (" data-caption="V1__core_schema.sql — birebir alıntı (dlc)"></pre>
+
+<h2 id="s5-4" data-toc="2">5.4 Yabancı Anahtar Silme/Güncelleme Kuralları</h2>
+<p>22 yabancı anahtarın silme davranışı iş kurallarına göre iki gruba ayrılmıştır. Tarihsel veya hukuki değeri olan kayıtlar (sipariş,
+kalem, ödeme, sahiplik, oturum, yorum) ile bunların referans verdiği ana kayıtlar <code>ON DELETE RESTRICT</code> ile korunur; kullanıcı ve
+ürünler fiziksel olarak silinmez, <code>is_active=false</code> ile pasife alınır (BR08). Yalnızca bağlantı niteliği taşıyan ve tek başına
+anlamı olmayan satırlar (rol ataması, ürün sınıflandırması, istek listesi) ise ana kaydı silindiğinde <code>ON DELETE CASCADE</code> ile
+birlikte silinir. Tüm FK'ler yapay (IDENTITY) anahtarlara referans verdiği ve bu anahtarlar değişmediği için <code>ON UPDATE RESTRICT</code>
+seçilmiştir. <code>SET NULL</code> hiçbir FK'de kullanılmamıştır: tüm FK sütunları NOT NULL'dır ve ilgili ilişkilerde katılım totaldir
+(Bölüm 3.1); bir siparişin kullanıcısını veya bir kalemin ürününü NULL yapmak kaydı anlamsız bırakır.</p>
+<table>
+  <thead><tr><th style="width:33%">Yabancı Anahtar (tablo.sütun → hedef)</th><th style="width:10%">ON DELETE</th><th style="width:10%">ON UPDATE</th><th>İş Mantığı Gerekçesi</th></tr></thead>
+  <tbody>
+    <tr><td><code>user_role.user_id → app_user</code></td><td>CASCADE</td><td>RESTRICT</td><td>Rol ataması kullanıcıdan bağımsız anlam taşımaz; yönetimsel kullanıcı temizliğinde atamalar da kalkar.</td></tr>
+    <tr><td><code>user_role.role_id → app_role</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Kullanıcılara atanmış bir rol (CUSTOMER/ADMIN) silinemez.</td></tr>
+    <tr><td><code>product.publisher_id → publisher</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Ürünü olan yayıncı silinirse katalog ve satış raporları bozulur.</td></tr>
+    <tr><td><code>base_game.product_id → product</code><br><code>dlc.product_id → product</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Alt tür satırı varken superclass silinemez; ürünler pasife alınır (BR01, BR08).</td></tr>
+    <tr><td><code>dlc.base_game_id → base_game</code></td><td>RESTRICT</td><td>RESTRICT</td><td>DLC'si bulunan ana oyun silinemez; DLC'ler sahipsiz kalmaz (BR05).</td></tr>
+    <tr><td><code>product_genre.product_id → product</code><br><code>product_developer.product_id → product</code></td><td>CASCADE</td><td>RESTRICT</td><td>Sınıflandırma satırı ürünün parçasıdır; ürün silinirse eşleşmeleri de silinir.</td></tr>
+    <tr><td><code>product_genre.genre_id → genre</code><br><code>product_developer.developer_id → developer</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Ürünlerce kullanılan tür/geliştirici sessizce kaybolmamalıdır; yönetici önce eşleşmeleri kaldırır.</td></tr>
+    <tr><td><code>wishlist.user_id → app_user</code><br><code>wishlist.product_id → product</code></td><td>CASCADE</td><td>RESTRICT</td><td>İstek listesi tarihsel/finansal değer taşımaz; kullanıcı veya ürünle birlikte silinmesi güvenlidir.</td></tr>
+    <tr><td><code>store_order.user_id → app_user</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Sipariş geçmişi olan kullanıcı silinemez (muhasebe izi, BR08).</td></tr>
+    <tr><td><code>order_item.order_id → store_order</code><br><code>order_item.product_id → product</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Satış kalemleri ve geçmiş satış fiyatları korunur (BR07, BR08).</td></tr>
+    <tr><td><code>payment_attempt.order_id → store_order</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Başarılı ve başarısız ödeme denemeleri denetim izidir.</td></tr>
+    <tr><td><code>library_entry.user_id → app_user</code><br><code>library_entry.product_id → product</code><br><code>library_entry.(order_id, line_no) → order_item</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Sahiplik kalıcıdır ve silinmez (BR02); kaynak kalem korunur.</td></tr>
+    <tr><td><code>play_session.library_id → library_entry</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Oynama geçmişi Q4 ve aktivite raporlarının kaynağıdır.</td></tr>
+    <tr><td><code>review.(user_id, base_game_id) → library_entry</code><br><code>review.base_game_id → base_game</code></td><td>RESTRICT</td><td>RESTRICT</td><td>Yorum yalnızca sahip olunan ana oyuna yazılır (BR06); sahiplik silinemediği için yorum da korunur.</td></tr>
+  </tbody>
+</table>
+<p class="tnote">Toplam: 5 FK <code>CASCADE</code>, 17 FK <code>RESTRICT</code> (22 FK; tabloda aynı gerekçeyi paylaşan FK'ler birlikte
+gösterilmiştir). Silme davranışları test veritabanında <code>SchemaConstraintsIT.foreignKeyActionsMatchReport</code> testiyle, canlı
+veritabanında salt okunur katalog sorgusuyla doğrulanmıştır (5 CASCADE / 17 RESTRICT; 22/22 <code>ON UPDATE RESTRICT</code>).</p>
+
+<h2 id="s5-5" data-toc="2">5.5 Rol Bazlı Erişim Güvenliği (GRANT / REVOKE)</h2>
+<p>Veritabanı erişimi en az yetki ilkesine göre beş role ayrılmıştır: şema sahibi <code>db_admin</code> (önyükleme betiği) ve V5'in
+oluşturduğu dört uygulama rolü. <code>V5__db_roles_privileges_rls.sql</code> önce PUBLIC sözde rolünün veritabanı, şema, tablo, sequence
+ve fonksiyon yetkilerini <code>REVOKE ALL</code> ile kaldırır; ardından her role yalnızca ihtiyaç duyduğu işlemleri tablo ve gerekirse kolon
+düzeyinde <code>GRANT</code> eder. Kullanıcı, ürün, sipariş, ödeme ve sahiplik tablolarında hiçbir uygulama rolüne <code>DELETE</code> yetkisi
+verilmemiştir (BR08); müşteri ve yönetici rollerinin güncelleyebileceği kolonlar tek tek sayılmıştır.</p>
+<table>
+  <thead><tr><th style="width:17%">Rol</th><th style="width:22%">Kullanan Bileşen</th><th>Yetki Özeti</th></tr></thead>
+  <tbody>
+    <tr><td><code>db_admin</code></td><td>Flyway migration'ları (<code>db/init/01-create-db-admin.sh</code> ile oluşturulur)</td><td>Veritabanı ve şema sahibi; <code>NOSUPERUSER</code>, yalnızca <code>CREATEROLE</code>. Tabloları oluşturur; uygulama trafiğinde kullanılmaz.</td></tr>
+    <tr><td><code>app_customer</code></td><td>Backend customer-pool (20)</td><td>Katalog tabloları ve genel view'larda <code>SELECT</code>; kendi verisinde <code>SELECT/INSERT</code> ve yalnızca belirli kolonlarda <code>UPDATE</code>; <code>wishlist</code>'te <code>DELETE</code>. RLS ile yalnızca kendi satırlarını görür/yazar. Kayıt ve giriş için 2 <code>SECURITY DEFINER</code> fonksiyonda <code>EXECUTE</code>.</td></tr>
+    <tr><td><code>app_admin</code></td><td>Backend admin-pool (5)</td><td>Publisher/developer/genre'de <code>SELECT/INSERT/UPDATE/DELETE</code>; <code>product</code>, <code>base_game</code>, <code>dlc</code>'de <code>INSERT</code> ve kolon bazlı <code>UPDATE</code> (silme yok, pasife alma); tür/geliştirici eşleşmelerinde <code>INSERT/DELETE</code>; tüm rapor view'larında <code>SELECT</code>. Müşteri tablolarına doğrudan erişimi yoktur.</td></tr>
+    <tr><td><code>reporting_readonly</code></td><td>Harici raporlama (salt okunur)</td><td>Yalnızca katalog tabloları ve rapor view'larında <code>SELECT</code>; hiçbir <code>INSERT/UPDATE/DELETE</code> yok.</td></tr>
+    <tr><td><code>data_loader</code></td><td><code>datagen/load.sh</code></td><td>Yalnızca yükleme süresince <code>SELECT/INSERT</code>, <code>store_order</code>'da <code>UPDATE(status, completed_at)</code> ve <code>TEMPORARY</code> (<code>datagen/sql/00_preflight_grant.sql</code>); yükleme bitince <code>REVOKE ALL</code> ile tüm yetkileri geri alınır.</td></tr>
+  </tbody>
+</table>
+<table>
+  <thead><tr><th style="width:30%">Nesne</th><th>app_customer</th><th>app_admin</th><th>reporting_readonly</th></tr></thead>
+  <tbody>
+    <tr><td>publisher, developer, genre</td><td>S</td><td>S, I, U, D</td><td>S</td></tr>
+    <tr><td>product</td><td>S</td><td>S, I, U(6 kolon)</td><td>S</td></tr>
+    <tr><td>base_game / dlc</td><td>S</td><td>S, I, U(1 kolon)</td><td>S</td></tr>
+    <tr><td>product_genre, product_developer</td><td>S</td><td>S, I, D</td><td>S</td></tr>
+    <tr><td>app_user</td><td>S, U(display_name, password_hash) RLS</td><td>—</td><td>—</td></tr>
+    <tr><td>store_order</td><td>S, I, U(status, completed_at) RLS</td><td>—</td><td>—</td></tr>
+    <tr><td>order_item, payment_attempt, library_entry</td><td>S, I RLS</td><td>—</td><td>—</td></tr>
+    <tr><td>play_session</td><td>S, I, U(ended_at) RLS</td><td>—</td><td>—</td></tr>
+    <tr><td>review</td><td>S, I, U(rating, comment, updated_at) RLS</td><td>—</td><td>—</td></tr>
+    <tr><td>wishlist</td><td>S, I, D RLS</td><td>—</td><td>—</td></tr>
+    <tr><td>Müşteri view'ları (v_order_summary, v_library_playtime)</td><td>S (security_invoker → RLS)</td><td>—</td><td>—</td></tr>
+    <tr><td>Rapor view'ları (rpt_*, v_game_sales_monthly)</td><td>—</td><td>S</td><td>S</td></tr>
+  </tbody>
+</table>
+<p class="tnote">S = SELECT, I = INSERT, U = UPDATE (parantez içinde izinli kolonlar), D = DELETE, — = yetki yok. RLS: satır düzeyi politika
+<code>user_id = app_current_user_id()</code> koşuluyla (veya sipariş sahibi üzerinden) yalnızca oturum sahibinin satırlarına izin verir.</p>
+<p>Aşağıdaki kesitteki SQL satırları V5'ten (son satır <code>datagen/load.sh</code>'den) birebir alınmıştır; aradaki satırlar çıkarılmış,
+<code>--</code> ile başlayan açıklama satırları bu rapora aittir. Derleme betiği her SQL satırının kaynak dosyada aynen bulunduğunu denetler.</p>
+<pre class="sql" data-verify="backend/src/main/resources/db/migration/V5__db_roles_privileges_rls.sql" data-caption="V5__db_roles_privileges_rls.sql — seçilmiş satırlar">-- PUBLIC'in varsayılan yetkileri kaldırılır
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO app_customer, app_admin, reporting_readonly, data_loader;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+
+-- app_customer: kendi verisi, kolon düzeyinde UPDATE
+GRANT SELECT, INSERT, UPDATE (status, completed_at) ON store_order TO app_customer;
+GRANT SELECT, INSERT, UPDATE (rating, comment, updated_at) ON review TO app_customer;
+GRANT SELECT, INSERT, DELETE ON wishlist TO app_customer;
+
+-- app_admin: katalog yönetimi, ürün silme yok (BR08: pasife alma)
+GRANT SELECT, INSERT, UPDATE (publisher_id, title, description, list_price, release_date, is_active)
+      ON product TO app_admin;
+
+-- Satır düzeyi güvenlik: müşteri yalnızca kendi siparişlerini görür ve yazar
+ALTER TABLE store_order ENABLE ROW LEVEL SECURITY;
+CREATE POLICY store_order_customer_own ON store_order FOR ALL TO app_customer
+    USING (user_id = app_current_user_id())
+    WITH CHECK (user_id = app_current_user_id());</pre>
+<pre class="sql" data-verify="datagen/load.sh" data-caption="datagen/load.sh — toplu yükleme sonrası (birebir satır parçası)">-- Toplu yükleme bittiğinde geçici yetkiler geri alınır
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM data_loader</pre>
+<p>Yetkilendirme <code>DbSecurityIT</code> (11 test) ile doğrulanır: örneğin <code>app_customer</code> ile başka kullanıcının siparişi
+sorgulandığında 0 satır döner, <code>UPDATE</code> 0 satırı etkiler; <code>reporting_readonly</code> ile <code>INSERT</code> denemesi
+<code>42501</code> (insufficient_privilege) hatası verir.</p>
+
+<h2 id="s5-6" data-toc="2">5.6 Görüntüler (View Tanımları)</h2>
+<p><code>V3__views_and_analytics.sql</code> içinde toplam 12 view tanımlanmıştır. Müşteri verisi döndüren <code>v_order_summary</code> ve
+<code>v_library_playtime</code> görüntüleri <code>WITH (security_invoker = true)</code> ile oluşturulduğundan <code>app_customer</code> rolünün
+RLS politikalarını otomatik uygular; yönetici ve herkese açık katalog görüntüleri sahip yetkisiyle çalışır.</p>
+<table>
+  <thead><tr><th style="width:30%">View Adı</th><th style="width:21%">Güvenlik / Kapsam</th><th>Amaç ve Hesaplanan İçerik</th></tr></thead>
+  <tbody>
+    <tr><td><code>v_order_summary</code></td><td>security_invoker (RLS)</td><td>Sipariş başına kalem sayısı ve <code>unit_price_paid</code> toplam tutarı</td></tr>
+    <tr><td><code>v_library_playtime</code></td><td>security_invoker (RLS)</td><td>Kullanıcı kütüphane kayıtları için toplam oynama süresi ve oturum sayısı</td></tr>
+    <tr><td><code>v_product_rating</code></td><td>Katalog (genel)</td><td>Ürün başına ortalama kullanıcı puanı ve toplam yorum sayısı</td></tr>
+    <tr><td><code>v_public_review</code></td><td>Katalog (genel)</td><td>Yorum listesi için kullanıcı adı, puan ve metin (e-posta sızdırılmaz)</td></tr>
+    <tr><td><code>v_game_sales_monthly</code></td><td>Rapor (admin)</td><td>Tamamlanan siparişlerden aylık toplam satış adedi ve gelir</td></tr>
+    <tr><td><code>rpt_overview</code></td><td>Rapor (admin)</td><td>Aktif kullanıcı/ürün, sipariş durumları, gelir ve etkinlik özet kartları</td></tr>
+    <tr><td><code>rpt_user_activity_monthly</code></td><td>Rapor (admin)</td><td>Aylık aktif oyuncu, tamamlanan oturum ve toplam oynama saati</td></tr>
+    <tr><td><code>rpt_q1_monthly_top_publishers</code></td><td>Analitik Q1 (4 tablo)</td><td>Aylık en yüksek gelirli ilk 3 publisher ve aylık gelir payı (<code>DENSE_RANK</code>)</td></tr>
+    <tr><td><code>rpt_q2_genre_top_sellers</code></td><td>Analitik Q2 (5 tablo)</td><td>Tür başına en çok satan ilk 5 ürün (<code>HAVING ≥ 25</code>, <code>RANK</code>)</td></tr>
+    <tr><td><code>rpt_q3_above_average_customers</code></td><td>Analitik Q3 (3 tablo)</td><td>Toplam harcaması müşteri ortalamasının üzerindeki kullanıcılar</td></tr>
+    <tr><td><code>rpt_q4_low_playtime_games</code></td><td>Analitik Q4 (4 tablo)</td><td>30+ günlük edinimlerde 1 saatten az oynanan ana oyun oranları</td></tr>
+    <tr><td><code>rpt_q5_dlc_conversion</code></td><td>Analitik Q5 (5 tablo)</td><td>En az 100 sahibi olan ana oyunlarda DLC'ye geçiş oranı (<code>EXISTS</code>)</td></tr>
+  </tbody>
+</table>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V3__views_and_analytics.sql" data-from="CREATE VIEW v_order_summary" data-caption="V3__views_and_analytics.sql — birebir alıntı (v_order_summary)"></pre>
+
+<h2 id="s5-7" data-toc="2">5.7 Veri Yükleme (Sentetik Veri Üretimi ve Toplu Yükleme)</h2>
+<p>Ana işlem tablolarında en az 250.000 satır hedefini aşmak için yalnızca Python standart kütüphanesiyle yazılmış deterministik üretici
+(<code>datagen/generate.py --scale full --seed 372</code>) 16,2 saniyede ≈ 3,1 milyon satırlık <b>17 CSV dosyası</b> üretir
+(<code>user_role</code> CSV olarak değil, yükleme sırasında SQL ile doldurulur). Tekli <code>INSERT</code> işlemleriyle sistemin tıkanmasını
+önlemek için <code>datagen/load.sh</code> toplu yükleme (bulk load) kullanır: referans katalog tabloları doğrudan <code>COPY FROM</code> ile, RLS
+etkin işlem tabloları ise PostgreSQL'in RLS etkin tablolarda <code>COPY FROM</code>'a izin vermemesi nedeniyle önce geçici (<code>TEMP</code>)
+tablolara <code>COPY</code> edilip ardından kontrollü <code>INSERT ... SELECT</code> yığınlarıyla yüklenir. Tüm veritabanının sıfırdan
+yüklenmesi 130 saniye (duvar saati) sürmüştür; ardından <code>data_loader</code> rolünün yazma yetkileri geri alınır ve
+<code>datagen/sql/30_validate.sql</code> çalıştırılır (<code>docs/kanit/veri_yukleme_log.txt</code>). Yüklenen verinin ana tablo satır sayıları Şekil 4'te ve aşağıdaki tabloda verilmiştir.</p>
+<figure>
+  <img src="assets/fig04_satir_sayilari.svg" style="width:172mm" alt="Ana tablo satır sayıları">
+  <figcaption>Şekil 4. 30 Kasım 2026 canlı veritabanı ana tablo satır sayıları (<code>raw/live_db_row_counts.txt</code>). Koyu çubuk, en az 250.000
+  satır hedefinin uygulandığı ana işlem tablosu STORE_ORDER'dır (300.004 ≥ 250.000); kesikli çizgi bu hedefi gösterir. Veritabanı boyutu ≈ 498 MB.</figcaption>
+</figure>
+<table class="keep">
+  <thead><tr><th style="width:24%">Tablo / Gösterge</th><th class="num" style="width:16%">Canlı Satır (30.11.2026)</th><th class="num" style="width:15%">Hedef</th><th>Durum / Not</th></tr></thead>
+  <tbody>
+    <tr><td><code>APP_USER</code></td><td class="num">40.001</td><td class="num">40.000</td><td>+1 demo yönetici</td></tr>
+    <tr><td><code>PRODUCT</code> (<code>BASE_GAME</code> / <code>DLC</code>)</td><td class="num">5.000</td><td class="num">5.000</td><td>4.000 ana oyun / 1.000 DLC</td></tr>
+    <tr><td><code>STORE_ORDER</code></td><td class="num"><b>300.004</b></td><td class="num">≥ 250.000</td><td>269.707 COMPLETED · 15.297 PENDING · 15.000 CANCELLED</td></tr>
+    <tr><td><code>ORDER_ITEM</code></td><td class="num">599.882</td><td class="num">≈ 600.000</td><td>%30,1'inde tarihsel fiyat farkı (BR07)</td></tr>
+    <tr><td><code>PAYMENT_ATTEMPT</code></td><td class="num">351.018</td><td class="num">≥ 300.000</td><td>269.707 SUCCESS · 81.311 FAILED</td></tr>
+    <tr><td><code>LIBRARY_ENTRY</code></td><td class="num">539.420</td><td class="num">≈ 540.000</td><td>Tamamlanan kalemle birebir eşit (88.592 DLC)</td></tr>
+    <tr><td><code>PLAY_SESSION</code></td><td class="num">1.000.002</td><td class="num">1.000.000</td><td>Tamamı ana oyun ve edinim sonrası</td></tr>
+    <tr><td><code>REVIEW</code> / <code>WISHLIST</code></td><td class="num">80.002 / 150.000</td><td class="num">80.000 / 150.000</td><td>0 ihlal (17/17 kural OK)</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s5-8" data-toc="2">5.8 İndisler (Index Tasarımı)</h2>
+<p>Veritabanında toplam <b>41 B+ tree indeksi</b> bulunur: 18 <code>PRIMARY KEY</code>, 8 <code>UNIQUE</code> kısıtı, 2 kısmi <code>UNIQUE</code>
+indeks (<code>uq_one_successful_payment</code> ve <code>uq_play_session_one_open</code>), V1'de tanımlanan 8 yabancı anahtar destek indeksi
+(<code>ix_dlc_base_game</code>, <code>ix_library_entry_product</code>, <code>ix_payment_attempt_order</code>,
+<code>ix_product_developer_developer</code>, <code>ix_product_genre_genre</code>, <code>ix_review_base_game</code>, <code>ix_user_role_role</code>,
+<code>ix_wishlist_product</code>) ve performans deneylerine konu edilen 5 ikincil indeks (<code>V4__performance_indexes.sql</code>, birebir):</p>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V4__performance_indexes.sql" data-from="-- IX1" data-to="CREATE INDEX ix_product_publisher_release" data-caption="V4__performance_indexes.sql — birebir alıntı"></pre>
+
+<h2 id="s5-9" data-toc="2">5.9 Sorgu Tasarımları, Maliyet Analizi ve İndeks Performans Karşılaştırmaları</h2>
+<p>Analitik raporlamada kullanılan Q1–Q5 sorgularının tamamı en az 3 tabloyu birleştirir, alt sorgu veya CTE içerir ve <code>GROUP BY</code> /
+<code>HAVING</code> ya da pencere fonksiyonları (<code>DENSE_RANK</code>, <code>RANK</code>) kullanır. Çoklu ödeme denemeleri yüzünden gelir çift
+sayılmasın diye hiçbir gelir sorgusu <code>payment_attempt</code> ile doğrudan birleştirilmez; tutar yalnızca <code>COMPLETED</code> siparişlerin
+<code>order_item.unit_price_paid</code> sütunundan hesaplanır.</p>
+<table>
+  <thead><tr><th style="width:6%">Kod</th><th style="width:25%">Sorgu Kapsamı ve Tablo Sayısı</th><th style="width:27%">SQL Yapısı</th><th class="num" style="width:8%">Satır</th><th class="num" style="width:10%">Süre (ms)*</th><th>Örnek Bulgu</th></tr></thead>
+  <tbody>
+    <tr><td>Q1</td><td>Aylık ilk 3 publisher (4 tablo)</td><td>CTE, alt sorgu, <code>DENSE_RANK</code></td><td class="num">105</td><td class="num">618,5</td><td>Ekim 2026: %2,61</td></tr>
+    <tr><td>Q2</td><td>Tür içinde ilk 5 ürün (5 tablo)</td><td><code>IN</code> alt sorgusu, <code>HAVING ≥ 25</code>, <code>RANK</code></td><td class="num">90</td><td class="num">521,8</td><td>18 tür × ilk 5</td></tr>
+    <tr><td>Q3</td><td>Ortalamanın üstünde harcayanlar (3 tablo)</td><td>CTE ortalama alt sorgusu, <code>HAVING</code></td><td class="num">13.587</td><td class="num">722,5</td><td>Ort. 5.288,35 TRY</td></tr>
+    <tr><td>Q4</td><td>30+ günde &lt;1 saat oynananlar (4 tablo)</td><td><code>LEFT JOIN</code>, alt sorgu, <code>HAVING ≥ 20</code></td><td class="num">3.849</td><td class="num">1.283,4</td><td>Ort. %58,34</td></tr>
+    <tr><td>Q5</td><td>Ana oyundan DLC'ye geçiş (5 tablo)</td><td><code>EXISTS</code> alt sorgusu, <code>HAVING ≥ 100</code></td><td class="num">408</td><td class="num">849,0</td><td>Ort. %41,79</td></tr>
+  </tbody>
+</table>
+<p class="tnote">* Süre: 30.11.2026'da canlı veritabanında her sorgu için <b>tek</b> <code>EXPLAIN (ANALYZE)</code> koşusunun "Execution Time" değeri
+(<code>docs/final-evidence/raw/analytics_q1_q5_times_live.txt</code>). İndeks deneylerindeki 5 koşu ortancası yönteminden farklıdır; karşılaştırma
+için kullanılmamalıdır.</p>
+<p>Aşağıdaki Q1–Q5 tanımları <code>V3__views_and_analytics.sql</code> dosyasından derleme sırasında <b>birebir</b> alınmıştır (açıklama satırları dahil).</p>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V3__views_and_analytics.sql" data-from="CREATE VIEW rpt_q1_monthly_top_publishers" data-caption="Q1 — V3__views_and_analytics.sql (rpt_q1_monthly_top_publishers), birebir"></pre>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V3__views_and_analytics.sql" data-from="CREATE VIEW rpt_q2_genre_top_sellers" data-caption="Q2 — V3__views_and_analytics.sql (rpt_q2_genre_top_sellers), birebir"></pre>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V3__views_and_analytics.sql" data-from="CREATE VIEW rpt_q3_above_average_customers" data-caption="Q3 — V3__views_and_analytics.sql (rpt_q3_above_average_customers), birebir"></pre>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V3__views_and_analytics.sql" data-from="CREATE VIEW rpt_q4_low_playtime_games" data-caption="Q4 — V3__views_and_analytics.sql (rpt_q4_low_playtime_games), birebir"></pre>
+<pre class="sql" data-file="backend/src/main/resources/db/migration/V3__views_and_analytics.sql" data-from="CREATE VIEW rpt_q5_dlc_conversion" data-caption="Q5 — V3__views_and_analytics.sql (rpt_q5_dlc_conversion), birebir"></pre>
+
+<h3>Q1–Q5 Sorgu Maliyeti (Execution Plan) Analizi</h3>
+<p>Her sorgu <code>EXPLAIN (ANALYZE, BUFFERS)</code> ile çalıştırılmış; planlayıcının kök düğüm için tahmin ettiği maliyet (keyfi maliyet birimi;
+başlangıç..toplam), seçilen erişim/birleştirme yöntemleri, okunan bellek blokları ve süreyi en çok belirleyen düğüm aşağıda özetlenmiştir.
+Plan çıktıları <code>perf/results/q1_plan.txt</code> – <code>q5_plan.txt</code> dosyalarındadır (<b>23.11.2026</b>, aynı veri seti); tablodaki
+maliyet, shared hit ve düğüm süreleri bu planlardan alınmıştır. Yukarıdaki süre sütunu ise 30.11.2026 tek koşu ölçümüdür.</p>
+<table>
+  <thead><tr><th style="width:5%">Kod</th><th style="width:15%">Tahmini Maliyet (kök)</th><th style="width:28%">Ana Plan Düğümleri</th><th class="num" style="width:10%">shared hit</th><th>Darboğaz ve Yorum</th></tr></thead>
+  <tbody>
+    <tr><td>Q1</td><td>261.534 .. 288.487</td><td>CTE: <code>HashAggregate</code> ← 3× <code>Hash Join</code>; <code>order_item</code> Seq Scan, <code>store_order</code> Index Only Scan (<code>ix_store_order_completed</code>); <code>Sort</code> → <code>WindowAgg</code> (Run Condition: rnk ≤ 3)</td><td class="num">5.555</td><td>Sürenin ≈ %94'ü CTE'de geçer: 539 bin kalemin 4 tabloyla birleştirilmesi (≈ 440 ms) ve ay/publisher gruplaması (≈ 100 ms). Planlayıcı grup sayısını 539.070 tahmin etmiş, gerçekte 8.605'tir; bu sapma maliyeti şişirir ve JIT derlemesini tetikler.</td></tr>
+    <tr><td>Q2</td><td>48.580 .. 49.705</td><td>4× <code>Hash Join</code>; IN alt sorgusu join'e dönüştürülmüş ve kısmi indeksle (<code>ix_store_order_completed</code>, Index Only Scan) okunmuş; <code>HashAggregate</code> → <code>Sort</code> → <code>WindowAgg</code></td><td class="num">5.478</td><td>En düşük tahmini maliyet: katalog tabloları küçük, tüm hash tablolar bellekte. Sürenin neredeyse tamamı kalem × tür birleştirmesi ve gruplamadadır (≈ 430 ms); HAVING sonrası kalan 7.741 grup içinden RANK ≤ 5 ile 90 satır döner.</td></tr>
+    <tr><td>Q3</td><td>123.417 .. 129.575</td><td>Ortalama CTE'si paralel plan (<code>Parallel Seq Scan</code> + <code>Parallel Hash Join</code> + Partial/Finalize <code>HashAggregate</code>); ana gövde <code>Hash Join</code> ×2 → <code>Sort</code> → <code>GroupAggregate</code></td><td class="num">21.582</td><td>539 bin satırın birleştirilmesi ≈ 320 ms, ardından gelen sıralama ≈ 160 ms sürer; sıralama <code>work_mem=16MB</code>'ı aştığı için diske taşmıştır (external merge, 38 MB). <code>count(DISTINCT ...)</code> sıralı girdi gerektirdiğinden HashAggregate yerine Sort + GroupAggregate seçilir.</td></tr>
+    <tr><td>Q4</td><td>138.019 .. 138.131</td><td><code>Merge Left Join</code> (library_entry PK Index Scan ⨝ play_session <code>ix_play_session_library_started</code> Index Scan); <code>Memoize</code> + <code>pk_base_game</code> Index Only Scan; <code>GroupAggregate</code> → <code>HashAggregate</code></td><td class="num">1.020.019</td><td>IX4 sayesinde iki tablo aynı sırada okunup ek sıralama olmadan birleştirilir (Merge Left Join, 1,18 M satır, ≈ 814 ms); bedeli 1 milyon oturumun indeks sırasıyla okunmasıdır (≈ 1 M blok erişimi). En yavaş sorgudur, çünkü tüm oturum sürelerinin toplanması kaçınılmazdır.</td></tr>
+    <tr><td>Q5</td><td>77 .. 2.500.303</td><td><code>Merge Join</code> / <code>Nested Loop</code>; <code>ix_library_entry_product</code> ve <code>pk_app_user</code> (Memoize) Index Scan; EXISTS → hashed SubPlan (library_entry ⨝ dlc bir kez, 88.592 satır)</td><td class="num">274.496</td><td>Tahmin en yüksektir; çünkü planlayıcı korelasyonlu EXISTS'i satır başına maliyetlendirir. Gerçekte alt plan bir kez çalışıp hash tablosuna alınır. Yüksek tahmin JIT'i tetikler: <code>jit=off</code> ile 5 koşu ortancası 442,9 ms'ye düşer (JIT açıkken 831,6 ms).</td></tr>
+  </tbody>
+</table>
+<p>Bu analizden çıkan genel sonuç şudur: Q1–Q5 tabloların büyük bölümünü okuyan geniş analitik taramalardır; maliyetlerini indeks erişimi
+değil gruplama, sıralama ve birleştirme belirler. Bu nedenle ikincil indekslerin bu sorgulara katkısı sınırlıdır (aşağıda IX4b: 1,16×,
+IX5b: 1,01×). İndeksler, az sayıda satır döndüren seçici sorgularda (IX1, IX3, IX4, IX5) belirleyici fark yaratır.</p>
+
+<h3>İndeks Performansı ve Sorgu Maliyeti (Execution Plan) Karşılaştırması</h3>
+<p>Her V4 indeksi <b>izole <code>oyunport-audit</code> yığınında</b> geçici olarak kaldırılıp geri eklenmiş; her iki durumda <code>ANALYZE</code>,
+1 ısınma koşusu ve 5 <code>EXPLAIN (ANALYZE, BUFFERS)</code> çalıştırmasının ortancası alınmıştır. Aşağıdaki tabloda <b>süre, hızlanma ve
+shared hit</b> sütunları 30 Kasım 2026 yeniden üretiminden (<code>docs/final-evidence/index-benchmarks.csv</code>), <b>maliyet (cost)</b> sütunu
+ise 23 Kasım 2026 ölçümünün kök düğüm tahmininden (<code>perf/results/ozet.json</code>; 30.11 özetinde maliyet kaydedilmemiştir) alınmıştır.
+Tablo ve Şekil 5 derleme sırasında bu iki dosyadan otomatik üretilir.</p>
+<div data-include="assets/ix_table.html"></div>
+<div class="note warn"><p><b>Uyarı:</b> <code>perf/run_index_experiments.sh</code> ve <code>perf/demo_index_effect.sql</code> V4 indekslerini geçici olarak
+kaldırır (<code>DROP INDEX</code>); ikincisi bir transaction içinde geri alınsa da işlem süresince tabloyu kilitler. Bu betikler
+<b>yalnızca izole/test veritabanında</b> çalıştırılmalıdır; bu rapordaki ölçümler canlı yığından ayrı <code>oyunport-audit</code> yığınında alınmıştır.</p></div>
+<p><b>Execution Plan Yorumu:</b> Seçici sorgularda (<code>IX1</code>, <code>IX3</code>, <code>IX4</code>, <code>IX5</code>) ikincil indeksler hem plan
+maliyetini hem de okunan sayfa sayısını belirgin biçimde düşürmüştür. Örneğin <code>IX1</code>'de shared hit 6.083'ten 8'e inmiş ve süre 255,83×
+hızlanmıştır. Buna karşılık <code>IX2</code>'de PostgreSQL varsayılan <code>random_page_cost=4</code> ile <code>order_item</code> tarafında paralel tam
+taramaya geçerek 0,75× yavaşlamış; yalnızca oturum düzeyinde NVMe diskle uyumlu <code>random_page_cost=1.1</code> verildiğinde plan
+<code>Index Scan</code>'e dönerek 1,84× hızlanma sağlamıştır. Geniş analitik taramalarda (<code>Q1</code>, <code>Q4</code>) okunan veri oranı
+yüksek olduğundan indeks kazanımı sınırlıdır (1,01× – 1,16×).</p>
+<figure>
+  <img src="assets/fig05a_sureler.svg" style="width:172mm" alt="İndeks deneyleri ortanca süreleri">
+  <img src="assets/fig05b_hizlanma.svg" style="width:172mm; margin-top:3mm" alt="İndeks deneyleri hızlanma oranı">
+  <figcaption>Şekil 5. 30 Kasım 2026 indeks performans karşılaştırması (izole yığın, 5 koşu ortancası; logaritmik ölçek). (a) Her iş yükünün indekssiz
+  ve indeksli ortanca süresi; (b) hızlanma oranı. IX2* aynı sorgunun yalnızca oturum düzeyinde <code>random_page_cost=1.1</code> ile koşusudur.</figcaption>
+</figure>
+
+<p>Aşağıdaki plan kesitleri 23.11.2026 ham çıktısındaki <b>ilk koşunun</b> tam planıdır (<code>perf/results/ix1_user_order_history_without.txt</code>
+ve <code>_with.txt</code>; derleme sırasında birebir alınır). Tablodaki 18,4 → 0,07 ms değerleri ise 30.11.2026'daki 5 koşunun ortancasıdır.
+PostgreSQL çıktısında ondalık ayırıcı noktadır (12.870 ms = 12,87 ms).</p>
+<pre class="plan" data-file="perf/results/ix1_user_order_history_without.txt" data-from=" Limit" data-to="Execution Time" data-caption="IX1 İNDEKSSİZ — 23.11.2026, koşu 1 (birebir)"></pre>
+<pre class="plan" data-file="perf/results/ix1_user_order_history_with.txt" data-from=" Limit" data-to="Execution Time" data-caption="IX1 İNDEKSLİ — 23.11.2026, koşu 1 (birebir)"></pre>
+</section>
+
+<!-- ======================================================================= 6 -->
+<section>
+<h1 id="s6" data-toc="1">6. Uygulama Program Tanıtımı ve Örnek Kullanım</h1>
+<p>OyunPort web arayüzü, müşteri ve yönetici rollerine göre dinamik menü sunar. Aşağıdaki ekran görüntüleri 30 Kasım 2026'da izole test
+yığınında (<code>oyunport-audit</code>, tam veri seti) çalışan gerçek uygulamadan alınmış ve okunabilirlik için yalnızca kırpılmıştır
+(ölçek değiştirilmemiştir; özgün dosyalar <code>docs/final-evidence/screenshots/</code> altındadır). İzole yığındaki uçtan uca test koşuları
+nedeniyle bazı sayılar canlı salt okunur sayımdan birkaç satır farklı olabilir.</p>
+
+<h2 id="s6-1" data-toc="2">6.1 Müşteri Akışı: Katalog, Ürün Detayı, Ödeme ve Kütüphane</h2>
+<ol>
+  <li><b>Mağaza kataloğu ve arama:</b> Kullanıcı tür, publisher, geliştirici, ürün tipi ve fiyat aralığına göre filtreleme yapabilir; sıralama
+  beyaz liste doğrulamalı SQL ile yürütülür (Şekil 6).</li>
+  <li><b>Ana oyun ve DLC detayı:</b> Ana oyun sayfasında minimum sistem gereksinimleri, kullanıcı puanı ve bağlı 16 DLC'nin listesi gösterilir (Şekil 7).</li>
+  <li><b>Başarısız ödeme ve yeniden deneme:</b> Sepetten oluşturulan <code>PENDING</code> siparişte "kart reddedildi" simülasyonu <code>FAILED</code>
+  denemesini kaydeder, kütüphane kaydı oluşturmaz (Şekil 8). Aynı sipariş üzerinde yeniden deneme yapıldığında <code>SUCCESS</code> ödeme,
+  <code>COMPLETED</code> durum ve kütüphane edinimi tek transaction'da gerçekleşir (Şekil 9).</li>
+  <li><b>Kütüphane ve oynama oturumu:</b> Satın alınan ana oyunlar kütüphanede görünür; kullanıcı oturum başlatıp kapatabilir veya yorum
+  bırakabilir (Şekil 10). Müşteri rolü yönetim sayfasına erişmeye çalıştığında erişim engellenir (Şekil 11).</li>
+</ol>
+<figure>
+  <img class="shot" src="assets/shots/fig06_katalog.png" style="width:172mm" alt="Mağaza kataloğu">
+  <figcaption>Şekil 6. Mağaza kataloğu: çoklu filtreleme, arama ve sıralama (ekranın üst bölümü).</figcaption>
+</figure>
+<figure>
+  <img class="shot" src="assets/shots/fig07_urun_detay.png" style="width:160mm" alt="Ana oyun ürün detayı">
+  <figcaption>Şekil 7. Ana oyun ürün detayı: sistem gereksinimleri, fiyat ve bağlı 16 DLC (yorumlar bölümü kırpılmıştır).</figcaption>
+</figure>
+<figure>
+  <img class="shot" src="assets/shots/fig08_odeme_failed.png" style="width:172mm" alt="Başarısız ödeme">
+  <figcaption>Şekil 8. Başarısız ödeme simülasyonu: FAILED kaydı saklanır, sipariş PENDING kalır, sahiplik oluşmaz.</figcaption>
+</figure>
+<figure>
+  <img class="shot" src="assets/shots/fig09_odeme_success.png" style="width:172mm" alt="Yeniden deneme başarılı">
+  <figcaption>Şekil 9. Aynı sipariş üzerinde yeniden deneme: SUCCESS ödeme, COMPLETED durum ve kütüphane edinimi.</figcaption>
+</figure>
+<figure>
+  <img class="shot" src="assets/shots/fig10_kutuphane.png" style="width:172mm" alt="Kütüphane">
+  <figcaption>Şekil 10. Kullanıcı kütüphanesi: edinilen ana oyunlar, oynama süresi, oturum ve yorum bağlantıları (ilk kayıtlar).</figcaption>
+</figure>
+<figure>
+  <img class="shot" src="assets/shots/fig11_yetkisiz.png" style="width:172mm" alt="Yetkisiz erişim">
+  <figcaption>Şekil 11. Rol tabanlı erişim kontrolü: müşteri hesabının yönetici ekranına erişiminin reddedilmesi.</figcaption>
+</figure>
+
+<h2 id="s6-2" data-toc="2">6.2 Yönetici Akışı: Katalog Yönetimi, Analitik Raporlar ve Canlı EXPLAIN</h2>
+<p>Yönetici hesabı (<code>app_admin</code> havuzu) ürün, publisher, geliştirici ve tür kayıtlarını yönetebilir, tarihsel bütünlüğü korumak için
+ürünleri silmek yerine pasife alabilir (Şekil 12). Admin Raporlar ekranında genel özet kartları, Q1–Q5 analitik sorgu sonuçları (Şekil 13) ve beyaz
+listeli canlı <code>EXPLAIN (ANALYZE, BUFFERS)</code> sorgu planı (Şekil 14) doğrudan görüntülenebilir.</p>
+<figure>
+  <img class="shot" src="assets/shots/fig12_admin_katalog.png" style="width:172mm" alt="Admin katalog">
+  <figcaption>Şekil 12. Yönetici katalog ve ürün yönetimi: düzenleme ve pasife alma işlemleri (ilk kayıtlar).</figcaption>
+</figure>
+<figure>
+  <img class="shot" src="assets/shots/fig13_admin_q5.png" style="width:150mm" alt="Q5 sonuç tablosu">
+  <figcaption>Şekil 13. Yönetici raporları: Q5 (ana oyundan DLC'ye geçiş) sonuç tablosu.</figcaption>
+</figure>
+<figure>
+  <img class="shot" src="assets/shots/fig14_admin_explain.png" style="width:150mm" alt="Canlı EXPLAIN">
+  <figcaption>Şekil 14. Yönetici raporları: Q5 için canlı <code>EXPLAIN (ANALYZE, BUFFERS)</code> çıktısı.</figcaption>
+</figure>
+
+<h2 id="s6-3" data-toc="2">6.3 Otomatik Doğrulama ve Test Özeti</h2>
+<table>
+  <thead><tr><th style="width:24%">Test Paketi</th><th style="width:14%">Sonuç</th><th style="width:20%">Tarih / Ortam</th><th>Doğrulanan Kapsam</th></tr></thead>
+  <tbody>
+    <tr><td>Backend (Maven + Testcontainers)</td><td><b>86 / 86 PASS</b></td><td>1.12.2026, Testcontainers PostgreSQL 16 (izole)</td><td>Checkout T1/T2, ROLLBACK (test kancası: <code>CheckoutIT.rollbackLeavesNoPartialRecords</code>), şema kısıtları, FK davranışları, RLS ve rol yetkileri, Q1–Q5 rapor, JWT politikası, katalog, admin</td></tr>
+    <tr><td>Frontend (Vitest + TypeScript + Vite)</td><td><b>33 / 33 PASS</b></td><td>1.12.2026, temiz <code>node:22-alpine</code></td><td>Sepet, biçimlendirme, yeniden deneme birim testleri ve derleme</td></tr>
+    <tr><td>Uçtan uca smoke + ek senaryolar</td><td><b>22 + 18 PASS</b></td><td>1.12.2026, izole <code>oyunport-audit</code></td><td>nginx → Spring → PostgreSQL; DLC kuralları, paralel ödeme (tek sahiplik), 401/403/404</td></tr>
+    <tr><td>İş kuralı SQL denetimi</td><td><b>17 / 17 OK</b></td><td>1.12.2026, canlı (salt okunur)</td><td><code>datagen/sql/30_validate.sql</code>: 0 ihlal</td></tr>
+    <tr><td>JWT güvenlik regresyonu</td><td><b>admin 9/9 · müşteri 8/8 · girişsiz 6/6 PASS</b></td><td>1.12.2026, canlı (yalnızca giriş + GET)</td><td>Sahte/eski anahtarla imzalı token → 401; yeni giriş → 200. Kontrol sayısı seçeneklere bağlıdır; 30.11'deki "müşteri + eski meşru token" koşusu 9/9'dur (<code>raw/jwt_check_after_fix_*</code>).</td></tr>
+  </tbody>
+</table>
+<p class="tnote">1 Aralık 2026 koşularının ham çıktıları: <code>docs/final-evidence/raw/2026-12-01/</code> (backend, frontend, smoke, ek senaryolar,
+JWT ve iş kuralı denetimi). Yazan testler canlı veritabanında değil, Testcontainers veya izole <code>oyunport-audit</code> yığınında çalıştırılmıştır.</p>
+</section>
+
+<!-- ======================================================================= 7 -->
+<section>
+<h1 id="s7" data-toc="1">7. Sonuç ve Ekip Katkısı</h1>
+<p>OyunPort projesi, ara raporda tasarlanan EER ve ilişkisel veri modelini çalışan, güvenli ve ölçülebilir bir üç katmanlı dijital oyun
+mağazasına dönüştürmüştür. İş kurallarının yalnızca servis koduna bırakılmayıp PostgreSQL kısıtları, iş mantığına göre seçilmiş FK silme
+kuralları, deferred trigger'lar, kısmi indeksler, kolon düzeyinde GRANT/REVOKE yetkileri ve 17 RLS politikasıyla veritabanı düzeyinde
+zorlanması, eşzamanlı ödeme ve yetkisiz erişim senaryolarında veri tutarlılığını korumuştur. Şema, FD analiziyle 1NF'den BCNF'ye adım adım
+denetlenmiş; 16 tablonun BCNF'de olduğu, LIBRARY_ENTRY ve PAYMENT_ATTEMPT'teki iki bilinçli fazlalığın ise gerekçesiyle birlikte trigger'larla
+tutarlı tutulduğu gösterilmiştir.</p>
+<p>300.004 siparişlik (toplam ≈ 3,1 milyon satırlık) sentetik veri seti üzerinde 17/17 iş kuralı ihlalsiz doğrulanmış; Q1–Q5 analitik
+sorgularının planları maliyet ve darboğaz açısından incelenmiş, 8 farklı indeks iş yükü <code>EXPLAIN (ANALYZE, BUFFERS)</code> üzerinden
+karşılaştırılmıştır. Seçici sorgularda 255×'e varan hızlanmalar gözlenirken, geniş analitik sorgularda maliyeti gruplama/sıralamanın
+belirlediği, IX2 deneyinde ise maliyet parametrelerinin (<code>random_page_cost</code>) plan seçimine etkisi somut verilerle ortaya konmuştur.</p>
+
+<h2 id="s7-1" data-toc="2">7.1 Ara Rapordan Finale Tasarım Kararları</h2>
+<table>
+  <thead><tr><th style="width:20%">Konu</th><th>Final Uygulamadaki Karar ve Gerekçe</th></tr></thead>
+  <tbody>
+    <tr><td>Sepet saklama</td><td>Sepet istemci tarafında tutulur; satın alma öncesinde sunucu tarafında sahiplik, aktiflik ve DLC kurallarına göre yeniden doğrulanır.</td></tr>
+    <tr><td>Sipariş durumu</td><td>PENDING ve COMPLETED yanında CANCELLED durumu eklenmiş; tamamlanan kayıtların değişmezliği korunmuştur.</td></tr>
+    <tr><td>Toplu veri yükleme</td><td>RLS etkin tablolarda PostgreSQL kısıtı nedeniyle TEMP tablo + <code>COPY</code> + <code>INSERT ... SELECT</code>, diğer tablolarda doğrudan <code>COPY</code> uygulanmıştır.</td></tr>
+    <tr><td>JWT güvenliği</td><td>Sabit varsayılan JWT anahtarı kaldırılmış; başlangıçta güçlü ve rastgele <code>JWT_SECRET</code> zorunlu hâle getirilmiştir.</td></tr>
+    <tr><td>Normalizasyon</td><td>LIBRARY_ENTRY'deki <code>user_id</code>/<code>acquired_at</code> ve PAYMENT_ATTEMPT'teki <code>amount</code> bilinçli fazlalık olarak tutulmuş; tutarlılık trigger'larla korunmuştur (Bölüm 4.2.1).</td></tr>
+  </tbody>
+</table>
+
+<div class="keep">
+<h2 id="s7-2" data-toc="2">7.2 Ekip Katkı Dağılımı</h2>
+<p>Proje iki kişilik ekip tarafından ortak yürütülmüştür ve ekip üyelerinin katkısı eşittir. Gereksinim analizi, EER ve ilişkisel model,
+uygulama geliştirme, SQL (DDL, trigger, view, yetkilendirme ve analitik sorgular), test, performans değerlendirmesi ve raporlama ortak ekip
+çalışması olarak yürütülmüştür.</p>
+<table>
+  <thead><tr><th style="width:34%">Ekip Üyesi</th><th style="width:18%">Öğrenci Numarası</th><th style="width:14%">Katkı Oranı</th><th>Kapsam</th></tr></thead>
+  <tbody>
+    <tr><td>Eren Can Dönertaş</td><td>241101011</td><td><b>%50</b></td><td>Tüm iş paketlerinde ortak ekip çalışması</td></tr>
+    <tr><td>Yusuf Yankı Ütgün</td><td>231101020</td><td><b>%50</b></td><td>Tüm iş paketlerinde ortak ekip çalışması</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="s7-3" data-toc="2">7.3 Yapay Zekâ Desteği (Yöntem Notu)</h2>
+<p>Bu projede kod, test ve belge hazırlığında yapay zekâ araçlarından yardımcı araç olarak yararlanılmıştır; depo commit kayıtlarında
+Anthropic Claude ortak yazar olarak görünür. Yapay zekâ ile hazırlanan kod, test, betik ve metinler ekip tarafından denetlenmiştir. Rapordaki
+sayısal değerler depodaki betiklerin gerçekten çalıştırılmış çıktılarından alınmıştır (<code>docs/final-evidence/</code>,
+<code>perf/results/</code>, <code>docs/kanit/</code>); sonuçlar otomatik testler, canlı veritabanında salt okunur sorgular ve teslim öncesi
+bağımsız bir denetimle (<code>docs/final-review/FINAL_REVIEW.md</code>) doğrulanmıştır. Not şeffaflık amacıyla eklenmiştir.</p>
+
+<h2 id="s7-4" data-toc="2">7.4 Sınırlılıklar</h2>
+<ul>
+  <li>Ölçümler tek geliştirici donanımında (NVMe, 15 GB RAM) ve sıcak önbellek koşullarında alınmıştır; farklı donanım veya yüksek eşzamanlı
+  kullanıcı yükünde mutlak süreler değişebilir. Q1–Q5 süreleri tek koşudur; indeks deneyleri 5 koşu ortancasıdır; plan maliyetleri 23.11 ölçümündendir.</li>
+  <li>Ödeme adımları simülasyondur; yerel kurulumda TLS yoktur (HTTP). Tarayıcı düzeyinde otomatik UI test paketi yerine kapsamlı HTTP
+  uçtan uca senaryolarıyla doğrulama yapılmıştır.</li>
+  <li>Normalizasyon: iki tabloda bilinçli fazlalık bulunur (Bölüm 4.2.1); şema bu rapor için değiştirilmemiştir.</li>
+</ul>
+
+<h2 id="s7-5" data-toc="2">7.5 Bilinen Test Boşluğu</h2>
+<p><code>SchemaConstraintsIT.productNeedsGenreAndDeveloper</code> testi yalnızca tür (GENRE) yolunu sınar. Geliştirici (DEVELOPER) yolu —
+geliştiricisiz ürün eklemek ve bir ürünün son geliştiricisini silmek — 1 Aralık 2026 denetiminde izole veritabanında elle denenmiş ve iki
+durumda da COMMIT, <code>product_classification</code> / <code>product_developer_minimum</code> trigger'larınca reddedilmiştir. Kural
+veritabanında zorlanmaktadır; eksik olan yalnızca bu yol için otomatik testtir (kod bu rapor kapsamında değiştirilmemiştir).</p>
+
+<h1 id="s8" data-toc="1">8. Referanslar</h1>
+<ol>
+  <li>TOBB ETÜ Bilgisayar Mühendisliği Bölümü. "BİL372 Veritabanı Sistemleri – Proje Rehberi", 2026 (dersin sağladığı resmî proje yönergesi;
+  ara raporda [1] olarak kaynak gösterilmiştir).</li>
+  <li>Elmasri, R., &amp; Navathe, S. B. (2016). <i>Fundamentals of Database Systems</i> (7th ed.). Pearson. (EER modelleme ve gösterimi,
+  EER-ilişkisel dönüşüm, 1NF–BCNF normalizasyon, B+ tree indeksleme ve transaction yönetimi kuramsal çerçevesi.)</li>
+  <li>PostgreSQL Global Development Group. <i>PostgreSQL 16 Documentation</i> — Using EXPLAIN, Indexes, Privileges (GRANT/REVOKE), Row Security
+  Policies, and Triggers. https://www.postgresql.org/docs/16/</li>
+  <li>PostgreSQL JDBC Driver Team. <i>The PostgreSQL JDBC Interface (pgJDBC 42.7) Documentation</i>. https://jdbc.postgresql.org/documentation/</li>
+  <li>Broadcom / Spring Team. <i>Spring Boot 3.5 Reference Documentation</i> &amp; <i>Spring Security Reference</i>. https://docs.spring.io/spring-boot/</li>
+  <li>Redgate / Flyway. <i>Flyway Database Migrations Documentation (PostgreSQL)</i>. https://documentation.red-gate.com/fd</li>
+  <li>Meta Open Source &amp; Vite Team. <i>React 18 Documentation</i> (https://react.dev/) ve <i>Vite Build Tool Guide</i> (https://vite.dev/).</li>
+</ol>
+</section>
+
+<!-- ======================================================================= EK A -->
+<section>
+<h1 id="ekA" data-toc="1">Ek A. Yeniden Üretim Komutları ve Depo Kanıt Dizini</h1>
+<pre>scripts/setup-env.sh                         # Rastgele JWT_SECRET ile .env (izin 600, Git dışı)
+docker compose up -d --build                 # db -&gt; backend (Flyway V1-V6) -&gt; web
+python3 datagen/generate.py --scale full     # 17 CSV, ~3,1 M satır (seed=372)
+datagen/load.sh                              # Toplu COPY + 17 kural doğrulaması (yeni/boş veritabanı için)
+scripts/mvn.sh test                          # 86 backend testi (Testcontainers, izole)
+python3 scripts/jwt_security_check.py --base http://127.0.0.1:8080
+# YALNIZCA izole/test veritabanında (indeksleri geçici olarak DROP eder):
+perf/run_index_experiments.sh                # İndeksli/indekssiz EXPLAIN (ANALYZE, BUFFERS) x 5
+# Rapor PDF'i (bu belge):
+node docs/report/tools/build.mjs             # -&gt; dist/BIL372_OyunPort_Final_Rapor_TESLIM.pdf</pre>
+<table>
+  <thead><tr><th style="width:38%">Depo Dosyası / Klasörü</th><th>İçerik</th></tr></thead>
+  <tbody>
+    <tr><td><code>backend/src/main/resources/db/migration/V1–V6</code></td><td>Çalıştırılabilir tablo, FK kuralı, trigger, view, indeks, rol/GRANT, RLS ve seed SQL dosyaları</td></tr>
+    <tr><td><code>db/init/01-create-db-admin.sh</code></td><td>Şema sahibi <code>db_admin</code> rolünün ve veritabanının ilk başlatmada oluşturulması</td></tr>
+    <tr><td><code>datagen/</code> ve <code>perf/</code></td><td>Sentetik veri üreticisi, toplu yükleme betiği, indeks deneyleri, Q1–Q5 ve indeks deneylerinin ham EXPLAIN planları</td></tr>
+    <tr><td><code>docs/SEMA.md</code>, <code>docs/NORMALIZASYON.md</code>, <code>docs/IZLENEBILIRLIK.md</code></td><td>EER/şema kaynağı, FD ve normal form analizi, FR/BR izlenebilirlik matrisi</td></tr>
+    <tr><td><code>docs/diagrams/</code></td><td>EER ve şema diyagramlarının Graphviz üretim betikleri</td></tr>
+    <tr><td><code>docs/final-evidence/</code></td><td><code>eer.svg/png</code>, <code>schema.svg/png</code>, ekran görüntüleri, <code>analytics.md</code>, <code>index-benchmarks.csv</code>, ham test ve doğrulama çıktıları, <code>evidence-manifest.md</code> (SHA-256 listesi)</td></tr>
+    <tr><td><code>docs/final-review/FINAL_REVIEW.md</code></td><td>Teslim öncesi bağımsız denetim ve düzeltme durumu</td></tr>
+    <tr><td><code>docs/report/</code></td><td>Bu raporun düzenlenebilir HTML/CSS kaynağı ve derleme betikleri</td></tr>
+  </tbody>
+</table>
+</section>
+
+<!-- ======================================================================= EK B -->
+<section class="chapter">
+<h1 id="ekB" data-toc="1">Ek B. Baskı İçin Büyütülmüş Diyagram Parçaları</h1>
+<p>Şekil 1 (EER) ve Şekil 2 (ilişkisel şema) yatay A4 sayfaya sığdırıldığında yazı boyutu baskıda ≈ 5–7 punto olur. Bu ekte aynı SVG dosyaları
+(<code>docs/final-evidence/eer.svg</code>, <code>schema.svg</code>) değiştirilmeden, ≈ 1,7× büyütülmüş ve soldan sağa üç dikey parçaya
+bölünmüş olarak verilmiştir. Komşu parçalar yaklaşık %7 (EER) ve %11,5 (şema) örtüşür; parçalar soldan sağa okunur.</p>
+</section>
+<section class="tilepage">
+  <h3>Şekil B1 — EER diyagramı, sol parça (genişliğin %0–38'i)</h3>
+  <div class="tile" style="width:180mm;height:240.9mm"><img src="../../final-evidence/eer.svg" style="width:473.7mm;left:0" alt=""></div>
+</section>
+<section class="tilepage">
+  <h3>Şekil B2 — EER diyagramı, orta parça (genişliğin %31–69'u)</h3>
+  <div class="tile" style="width:180mm;height:240.9mm"><img src="../../final-evidence/eer.svg" style="width:473.7mm;left:-146.85mm" alt=""></div>
+</section>
+<section class="tilepage">
+  <h3>Şekil B3 — EER diyagramı, sağ parça (genişliğin %62–100'ü)</h3>
+  <div class="tile" style="width:180mm;height:240.9mm"><img src="../../final-evidence/eer.svg" style="width:473.7mm;left:-293.7mm" alt=""></div>
+</section>
+<section class="tilepage">
+  <h3>Şekil B4 — İlişkisel şema, sol parça (genişliğin %0–41'i)</h3>
+  <div class="tile" style="width:180mm;height:243.9mm"><img src="../../final-evidence/schema.svg" style="width:439.0mm;left:0" alt=""></div>
+</section>
+<section class="tilepage">
+  <h3>Şekil B5 — İlişkisel şema, orta parça (genişliğin %29,5–70,5'i)</h3>
+  <div class="tile" style="width:180mm;height:243.9mm"><img src="../../final-evidence/schema.svg" style="width:439.0mm;left:-129.5mm" alt=""></div>
+</section>
+<section class="tilepage">
+  <h3>Şekil B6 — İlişkisel şema, sağ parça (genişliğin %59–100'ü)</h3>
+  <div class="tile" style="width:180mm;height:243.9mm"><img src="../../final-evidence/schema.svg" style="width:439.0mm;left:-259.0mm" alt=""></div>
+</section>
+
+</body>
+</html>

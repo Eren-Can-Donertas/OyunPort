@@ -1,0 +1,10 @@
+read_only=on
+tablo=18 FK=22 CHECK=22 UQ=8 PK=18 trigger=18 (deferred=10) view=12 index=41 btree=41 rls_tablo=9 politika=17 politika_customer=8 politika_loader=9 flyway=1,2,3,4,5,6
+FK silme: CASCADE=5 RESTRICT=17 diğer=0 | güncelleme RESTRICT=22/22
+CASCADE FK: user_role(user_id), product_genre(product_id), product_developer(product_id), wishlist(user_id), wishlist(product_id)
+roller: app_admin[super=false,createrole=false,bypassrls=false] app_customer[super=false,createrole=false,bypassrls=false] data_loader[super=false,createrole=false,bypassrls=false] db_admin[super=false,createrole=true,bypassrls=false] reporting_readonly[super=false,createrole=false,bypassrls=false]
+satır: app_user=40001 library_entry=539420 order_item=599882 payment_attempt=351018 play_session=1000002 product=5000 review=80002 store_order=300004 wishlist=150000
+LIBRARY_ENTRY FD order_id→user_id ihlali (aynı siparişte farklı kullanıcı)=0
+birden fazla kalemli siparişten gelen kütüphane satırı=431408
+acquired_at = store_order.completed_at olan kayıt=539420/539420
+ürün 3841 DLC sayısı=16
